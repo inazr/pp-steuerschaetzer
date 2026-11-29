@@ -106,6 +106,7 @@ const LAW_URL = {
   estg51a: GII + 'estg/__51a.html', estg52: GII + 'estg/__52.html', solzg4: GII + 'solzg_1995/__4.html',
   invstg18: GII + 'invstg_2018/__18.html', invstg19: GII + 'invstg_2018/__19.html', invstg20: GII + 'invstg_2018/__20.html', invstg56: GII + 'invstg_2018/__56.html',
   bfh2223: 'https://www.bundesfinanzhof.de/de/entscheidung/entscheidungen-online/detail/STRE202610013/',
+  bmf20190521: 'https://www.bzst.de/SharedDocs/BMF/DE/Downloads/bmf_schreiben_20190521_InvStG_18_anwendungsfragen.pdf?__blob=publicationFile&v=1',
 };
 
 // Zeilen mit Zahlen kommen aus LAW/FUND_TYPES/taxRate, damit Anzeige und Rechnung nicht auseinanderlaufen.
@@ -128,6 +129,7 @@ function lawRows(settings, year) {
   return [
     ...bz,
     row('Vorabpauschale', `Basisertrag = Wert 01.01. × Basiszins × ${pct(param('vpFaktor', year))}, höchstens Wertsteigerung + Ausschüttungen, abzüglich Ausschüttungen; im Kaufjahr je vollem Monat vor dem Kauf ein Zwölftel weniger; fließt am ersten Werktag des Folgejahres zu`, 'G', '§ 18 InvStG', LAW_URL.invstg18),
+    row('Vorabpauschale bei Neuauflage', 'Wird ein Fonds im Lauf des Jahres aufgelegt, zählt sein erster Rücknahme- bzw. Börsenkurs als Wert zu Jahresbeginn; die Vorabpauschale wird zeitanteilig angesetzt', 'G', 'BMF-Schreiben vom 21.05.2019, Rz. 18.7', LAW_URL.bmf20190521),
     row('Teilfreistellung', `${tfs('aktienfonds')}, ${tfs('mischfonds')}, ${tfs('immo_inland')}, ${tfs('immo_ausland')}; gilt auch für Vorabpauschale und Verluste`, 'G', '§ 20 InvStG', LAW_URL.invstg20),
     row('Anrechnung der Vorabpauschale', 'Bereits versteuerte Vorabpauschalen mindern den Veräußerungsgewinn', 'G', '§ 19 Abs. 1 InvStG', LAW_URL.invstg19),
     row('FIFO', 'Bei Sammelverwahrung gelten die zuerst gekauften Anteile als zuerst verkauft (je Depot)', 'G', '§ 20 Abs. 4 S. 7 EStG', LAW_URL.estg20),
@@ -147,6 +149,7 @@ function lawRows(settings, year) {
     row('Jahressaldo', 'Steuer je Bank als Jahressaldo statt in der Buchungsreihenfolge der Bank', 'A', 'Annahme des Tools'),
     row('Gemeinsamer Freibetrag', 'Ohne eingetragene Freistellungsaufträge wird der Sparerpauschbetrag gemeinsam über alle Banken gerechnet', 'A', 'Annahme des Tools'),
     row('Fondstyp', 'Steht nicht in der PP-Datei und wird aus Name und ISIN geraten, bis du ihn bestätigst', 'A', 'Annahme des Tools'),
+    row('Neuauflage erkennen', `Das Auflagedatum steht nicht in der PP-Datei: Als neu aufgelegt gilt ein Fonds, dessen Kurshistorie erst im Jahr beginnt und für den keine Buchung mehr als ${LAUNCH_DAYS} Tage vor dem ersten Kurs liegt`, 'A', 'Annahme des Tools; BMF-Schreiben vom 21.05.2019, Rz. 18.7', LAW_URL.bmf20190521),
     row('Ausschüttungen zum Jahreswechsel', 'Gutschriften bis zum ersten Werktag im Januar mindern die Vorabpauschale des Vorjahres, weil der Fonds meist zum Jahresende zahlt; für den Freibetrag zählen sie im Jahr der Gutschrift', 'A', 'Annahme des Tools; § 18 Abs. 1 InvStG', LAW_URL.invstg18),
     row('Anrechnung der Vorabpauschale: Höhe', 'Abgezogen wird die Vorabpauschale, die das Tool aus Kursen und Ausschüttungen der Datei rechnet, nicht der Wert aus der Abrechnung der Bank; weicht die Berechnung ab, weicht auch der Abzug beim Verkauf ab', 'A', 'Annahme des Tools; § 19 Abs. 1 InvStG', LAW_URL.invstg19),
     row('Anrechnung der Vorabpauschale: Bankabzug', 'Jede berechnete Vorabpauschale mindert den Gewinn. Die Bank zieht sie nur ab, wenn Steuer erhoben, mit Verlusten verrechnet oder durch Freistellungsauftrag bzw. NV-Bescheinigung gedeckt wurde; nicht bei fehlendem Guthaben für den Steuerabzug und nicht für Zeiten bei einer ausländischen Bank – dann nur über die Steuererklärung', 'A', 'Annahme des Tools; BMF-Schreiben vom 21.05.2019, Rz. 19.5–19.7', LAW_URL.invstg19),

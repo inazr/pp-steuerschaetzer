@@ -85,8 +85,9 @@ export default ({ g, check, near }) => {
   res = replay(rebuy, SET, '2022-02-01');
   check('rebuy: 2021 negative Basiszins -> still 0', res.lots[0].vpCum === 0, res.lots);
 
-  // Review Focus: fehlender Kurs zum Jahresanfang -> übersprungen mit Hinweis, kein NaN
-  res = replay(mk({ txs: [tx('2023-05-10', 'BUY', 'A', 10, 1000)], prices: [['2023-05-10', 100], ['2023-12-29', 110]] }), SET, '2024-03-01');
+  // Review Focus: fehlender Kurs zum Jahresanfang -> übersprungen mit Hinweis, kein NaN.
+  // Lücke in einer älteren Kurshistorie (Kurs von 2022 vorhanden), also keine Neuauflage (s. Issue #1 unten)
+  res = replay(mk({ txs: [tx('2023-05-10', 'BUY', 'A', 10, 1000)], prices: [['2022-11-15', 95], ['2023-05-10', 100], ['2023-12-29', 110]] }), SET, '2024-03-01');
   check('missing start price: no VP row, warning', res.vpRows.length === 0 && res.warnings.some(w => w.includes('Kein Kurs')), res.warnings);
   check('missing start price: vpCum is 0 not NaN', res.lots[0].vpCum === 0);
 
@@ -262,4 +263,29 @@ export default ({ g, check, near }) => {
     r = replay(mk({ txs: [tx('2025-06-02', 'BUY', 'A', 10, 1000)], prices: P4 }), { ...SET, fundTypes: { IS: 'aktienfonds' } }, '2027-01-05');
     check('N4: closed-year base-rate warning with a fund', bzWarn(r).some(w => w.includes('2026')), r.warnings);
   } finally { bz[2026] = bz26; }
+
+  // Issue #1: Neuauflage im Lauf des Jahres (BMF 21.05.2019 Rz. 18.7) – der erste Kurs gilt als Wert zu Jahresbeginn.
+  // Fonds aufgelegt am 10.03.2026 zu 10 €, Kauf am 15.04.2026 zu 10,50 € (der Kaufkurs darf nicht als Startwert zählen).
+  // Basisertrag 100 × 10 × 3,20 % × 70 % = 22,40; Wertsteigerung 150 deckelt nicht; Kauf im April: × 9/12 = 16,80; nach 30 % TFS 11,76
+  const PL = [['2026-03-10', 10], ['2026-04-15', 10.5], ['2026-11-27', 11.5]];
+  const kursWarn = r => r.warnings.filter(w => w.startsWith('Kein Kurs zum 01.01.2026'));
+  let l1 = replay(mk({ txs: [tx('2026-04-15', 'BUY', 'A', 100, 1050)], prices: PL }), SET, '2026-11-29');
+  const fc1 = l1.vpForecast[0];
+  check('L1: launch year forecast starts from the first price', l1.vpForecast.length === 1 && near(fc1.wertAnfang, 1000) && near(fc1.vp, 16.8, 1e-9) && near(fc1.taxable, 11.76, 1e-9), l1.vpForecast);
+  check('L1: no missing-price warning for a launch', !kursWarn(l1).length, l1.warnings);
+  check('L1: hint names the launch and the first price date', l1.warnings.some(w => w.includes('Neuauflage') && w.includes('10.03.2026')), l1.warnings);
+  // Nach Jahresende: die endgültige Vorabpauschale 2026 wird verbucht und beim Verkauf angerechnet
+  l1 = replay(mk({ txs: [tx('2026-04-15', 'BUY', 'A', 100, 1050)], prices: [...PL, ['2026-12-30', 11.5]] }), SET, '2027-02-01');
+  const row26 = l1.vpRows.find(x => x.year === 2026);
+  check('L1: closed launch year books the VP on the lot', row26 && near(row26.vp, 16.8, 1e-9) && near(l1.lots[0].vpCum, 16.8, 1e-9), [l1.vpRows, l1.lots]);
+  // Zeichnung kurz vor dem ersten Börsenkurs (5 Tage): noch Neuauflage; Kauf im März: 22,40 × 10/12 = 18,67
+  l1 = replay(mk({ txs: [tx('2026-03-05', 'BUY', 'A', 100, 1000)], prices: PL }), SET, '2026-11-29');
+  check('L1: subscription days before the first price is still a launch', l1.vpForecast.length === 1 && near(l1.vpForecast[0].vp, 18.67, 1e-9), [l1.vpForecast, l1.warnings]);
+  // Kauf deutlich vor dem ersten Kurs: der Fonds gab es schon, die Kurshistorie ist unvollständig – überspringen, Hinweis nennt den ersten Kurs
+  l1 = replay(mk({ txs: [tx('2026-02-01', 'BUY', 'A', 100, 1000)], prices: PL }), SET, '2026-11-29');
+  check('L1: buy well before the first price is no launch', !l1.vpForecast.length, l1.vpForecast);
+  check('L1: missing-price hint names where the history starts', kursWarn(l1).some(w => w.includes('10.03.2026')), l1.warnings);
+  // Auch ein schon verkaufter früher Kauf in einem anderen Depot zeigt: der Fonds ist älter als seine Kurshistorie
+  l1 = replay(mk({ txs: [tx('2026-02-01', 'BUY', 'A', 100, 1000), tx('2026-02-20', 'SELL', 'A', 100, 1000), tx('2026-04-15', 'BUY', 'B', 100, 1050)], prices: PL }), SET, '2026-11-29');
+  check('L1: an earlier, already sold buy of the fund rules out a launch', !l1.vpForecast.length && kursWarn(l1).length === 1, [l1.vpForecast, l1.warnings]);
 };

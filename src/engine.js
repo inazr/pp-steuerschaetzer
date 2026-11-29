@@ -53,6 +53,18 @@ function priceAtYearStart(list, year) {
   return first && first[0] <= `${year}-01-10` ? first[1] : null;
 }
 
+// Neuauflage im Lauf des Jahres (BMF-Schreiben vom 21.05.2019, Rz. 18.7): der erste Kurs gilt als Wert zu Jahresbeginn.
+// Die Datei kennt kein Auflagedatum. Neu aufgelegt heißt hier: die Kurshistorie beginnt erst in diesem Jahr, und keine Buchung
+// des Wertpapiers liegt mehr als LAUNCH_DAYS Tage vor dem ersten Kurs (Zeichnung vor dem ersten Börsenkurs). Sonst ist die
+// Kurshistorie unvollständig. Ergebnis: erster Kurs [Datum, Kurs] oder null
+const LAUNCH_DAYS = 10;
+function launchStart(list, year, firstTxDate) {
+  const first = list[0];
+  if (!first || +first[0].slice(0, 4) !== year) return null;
+  const from = new Date(Date.parse(first[0]) - LAUNCH_DAYS * 864e5).toISOString().slice(0, 10);
+  return firstTxDate && firstTxDate < from ? null : first;
+}
+
 // § 18 InvStG für einen Lot und ein Jahr
 function vpForLot({ wertAnfang, wertEnde, basiszins, ausschuettungen, kaufdatum, jahr }) {
   const basisertrag = basiszins > 0 ? round2(wertAnfang * basiszins * param('vpFaktor', jahr)) : 0;
@@ -76,6 +88,9 @@ function replay(data, settings, today) {
   let lotId = 0;
   const inView = d => !settings.depots || settings.depots.includes(d);
   const lastHeld = new Map(); // depot|security -> { date, shares } unmittelbar bevor die Queue leer wurde
+  // Früheste Buchung je Wertpapier (alle Depots, auch schon verkaufte Lots): Prüfung auf Neuauflage (launchStart)
+  const firstTx = new Map();
+  for (const t of data.txs) if (!firstTx.has(t.security) || t.date < firstTx.get(t.security)) firstTx.set(t.security, t.date);
 
   const events = [...data.txs, ...data.dividends.map(d => ({ ...d, type: 'DIV' }))]
     .filter(e => e.date <= today)
@@ -259,11 +274,16 @@ function replay(data, settings, today) {
       const sec = secById.get(security), ft = FUND_TYPES[fundTypeOf(settings, sec)];
       if (!ft.vp) continue;
       const list = data.prices.get(security) || [];
-      const ps = priceAtYearStart(list, Y), end = endPrice(list), pe = end && end[0];
+      const start = priceAtYearStart(list, Y), launch = start === null ? launchStart(list, Y, firstTx.get(security)) : null;
+      const ps = launch ? launch[1] : start, end = endPrice(list), pe = end && end[0];
       if (ps === null || !pe) {
-        warnings.push(`Kein Kurs zum ${ps === null ? '01.01.' : '31.12.'}${Y} für ${sec.name} – ${label} übersprungen`);
+        // Kurshistorie beginnt erst in diesem Jahr, eine Buchung liegt aber davor: beide Daten nennen, damit Kurse ergänzt werden können
+        const since = ps === null && list.length && +list[0][0].slice(0, 4) === Y
+          ? ` (Kurse erst ab ${isoToDe(list[0][0])}, erste Buchung am ${isoToDe(firstTx.get(security))})` : '';
+        warnings.push(`Kein Kurs zum ${ps === null ? '01.01.' : '31.12.'}${Y} für ${sec.name}${since} – ${label} übersprungen`);
         continue;
       }
+      if (launch) warnings.push(`${sec.name}: Kurshistorie beginnt am ${isoToDe(launch[0])} – als Neuauflage ${Y} behandelt, der erste Kurs gilt als Wert zu Jahresbeginn (BMF-Schreiben vom 21.05.2019, Rz. 18.7). Ist der Fonds älter, fehlen Kurse in Portfolio Performance.`);
       const row = { year: Y, depot, security, wertAnfang: 0, wertEnde: 0, basiszins: bz, basisertrag: 0, wertsteigerung: 0, ausschuettungen: 0, vp: 0, tfs: ft.tfs };
       for (const lot of lots) {
         const aus = (lot.divPS[Y] || 0) * lot.shares;
