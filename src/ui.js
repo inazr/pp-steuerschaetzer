@@ -91,9 +91,11 @@ function recompute() {
 function recalc() {
   const t = $('#plan-target'); if (t) ui.target = t.value; // getipptes, noch nicht berechnetes Ziel über das Neuzeichnen retten
   ui.led = ledger(ui.result, ui.data, S(), YEAR);
-  ui.alloc = optimizeAllowance(ui.result, ui.data, S(), YEAR);
-  ui.altAlloc = optimizeAltFreibetrag(ui.result, ui.data, S(), YEAR, ui.alloc);
-  ui.dez = decemberEffect(ui.result, ui.data, S(), YEAR, [...ui.alloc.rows, ...ui.altAlloc.rows], TODAY);
+  // Vorschläge reservieren den Freistellungsauftrag für erwartete Ausschüttungen; Übersicht (ui.led) und Planer rechnen ohne
+  const rx = withExpected(ui.result);
+  ui.alloc = optimizeAllowance(rx, ui.data, S(), YEAR);
+  ui.altAlloc = optimizeAltFreibetrag(rx, ui.data, S(), YEAR, ui.alloc);
+  ui.dez = decemberEffect(rx, ui.data, S(), YEAR, [...ui.alloc.rows, ...ui.altAlloc.rows], TODAY);
   if (ui.plan) ui.plan = planNetSale(ui.result, ui.data, S(), YEAR, ui.planTarget);
   keepFocus(() => { renderKpis(); renderAll(); });
 }
@@ -138,7 +140,7 @@ function renderKpis() {
       `steuerpflichtig ${fmtEur(vpPrev.reduce((s, x) => s + x.taxable, 0))} · Steuer ${fmtEur(vpPrev.reduce((s, x) => s + x.tax, 0))} · ${depotScope(ui.depots, ui.data.portfolios.length)}`],
     (fc => [`Vorabpauschale ${YEAR} (Prognose)`, fc.length ? fmtEur(fc.reduce((s, x) => s + x.vp, 0)) : '–',
       fc.length ? `steuerpflichtig ${fmtEur(fc.reduce((s, x) => s + x.taxable, 0))} · Steuer ${fmtEur(fc.reduce((s, x) => s + x.tax, 0))} · fällig Januar ${YEAR + 1}` : 'keine Prognose möglich'])(r.vpForecast),
-    [`Freibetrag ${YEAR} frei`, fmtEur(ui.alloc.remaining), `von ${fmtEur(ui.alloc.total)} · genutzt ${fmtEur(ui.alloc.used)} · ${nBanks(ui.led.banks.filter(b => b.active).length)}${ui.led.pooled ? ' gemeinsam' : ''}`],
+    [`Freibetrag ${YEAR} frei`, fmtEur(round2(ui.alloc.remaining + ui.alloc.reserved)), `von ${fmtEur(ui.alloc.total)} · genutzt ${fmtEur(ui.alloc.used)}${ui.alloc.reserved > 0.005 ? ` · reserviert ${fmtEur(ui.alloc.reserved)}` : ''} · ${nBanks(ui.led.banks.filter(b => b.active).length)}${ui.led.pooled ? ' gemeinsam' : ''}`],
     ['Steuersatz', fmtPct(taxRate(ui.settings, YEAR)), ui.settings.kirchensteuer ? 'inkl. Soli und Kirchensteuer' : 'inkl. Soli'],
   ];
   $('#kpis').innerHTML = k.map(([l, v, d]) => `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="d">${d.split(' · ').map(x => `<span class="nw">${x}</span>`).join(' · ')}</div></div>`).join('');
@@ -301,6 +303,9 @@ function renderAltFb() {
 }
 
 // ---------- Reiter 2: Vorabpauschale ----------
+// Ausschüttungen der Prognose, mit dem Anteil der erwarteten (Schätzung aus dem Vorjahr)
+const ausTd = r => r.ausschuettungenErwartet > 0.005
+  ? `<td>${fmtEur(r.ausschuettungen)}<div class="sub">davon erwartet ${fmtEur(r.ausschuettungenErwartet)}</div></td>` : eurTd(r.ausschuettungen);
 // Eigener Basiszins: Karte nur, solange ein gebrauchtes Jahr keinen veröffentlichten Wert hat. Sie listet auch Jahre mit eigener
 // Eingabe, damit das Feld beim Tippen nicht verschwindet; leeres Feld löscht den Wert.
 function basiszinsCard() {
@@ -329,17 +334,17 @@ function renderVp() {
       + `<tr class="sum"><td>Summe ${y}</td>${multiDepot() ? '<td></td>' : ''}<td class="txt">${bzLabel(ys[0])}</td>${eurTd(sum('wertAnfang'))}${eurTd(sum('wertEnde'))}${eurTd(sum('basisertrag'))}${eurTd(sum('ausschuettungen'))}${eurTd(sum('vp'))}<td></td>${eurTd(sum('taxable'))}${eurTd(sum('tax'))}</tr>`;
   }).join('');
   const fc = ui.result.vpForecast, fsum = k => fc.reduce((s, r) => s + r[k], 0);
-  const nx = ledgerNextYear(ui.result, ui.data, S(), YEAR);
+  const nx = ledgerNextYear(withExpected(ui.result), ui.data, S(), YEAR);
   const forecast = fc.length ? `
     <div class="card">
       <div class="card-h"><h2>Prognose ${YEAR}, fällig Januar ${YEAR + 1}</h2><span class="sub">Letzter Kurs statt Kurs zum 31.12. · ändert sich bis Jahresende mit dem Kurs</span></div>
       <div class="tablebox"><table>
-        <thead><tr>${multiDepot() ? '<th>Depot</th>' : ''}<th>Wertpapier</th><th>Wert 01.01.</th><th>Wert aktuell</th><th>Kurs vom</th><th>Basisertrag</th><th>Ausschüttungen bisher</th><th>Vorabpauschale</th><th>Steuerpflichtig</th><th>Steuer</th></tr></thead>
-        <tbody>${fc.map(r => `<tr>${multiDepot() ? `<td class="txt">${esc(depName(r.depot))}</td>` : ''}<td class="txt">${esc(secName(r.security))}</td>${eurTd(r.wertAnfang)}${eurTd(r.wertEnde)}<td class="sub">${esc(fmtDate(r.priceDate))}</td>${eurTd(r.basisertrag)}${eurTd(r.ausschuettungen)}${eurTd(r.vp)}${eurTd(r.taxable)}${eurTd(r.tax)}</tr>`).join('')}
+        <thead><tr>${multiDepot() ? '<th>Depot</th>' : ''}<th>Wertpapier</th><th>Wert 01.01.</th><th>Wert aktuell</th><th>Kurs vom</th><th>Basisertrag</th><th>Ausschüttungen</th><th>Vorabpauschale</th><th>Steuerpflichtig</th><th>Steuer</th></tr></thead>
+        <tbody>${fc.map(r => `<tr>${multiDepot() ? `<td class="txt">${esc(depName(r.depot))}</td>` : ''}<td class="txt">${esc(secName(r.security))}</td>${eurTd(r.wertAnfang)}${eurTd(r.wertEnde)}<td class="sub">${esc(fmtDate(r.priceDate))}</td>${eurTd(r.basisertrag)}${ausTd(r)}${eurTd(r.vp)}${eurTd(r.taxable)}${eurTd(r.tax)}</tr>`).join('')}
         <tr class="sum"><td class="txt">Summe · ${bzLabel(fc[0])}</td>${multiDepot() ? '<td></td>' : ''}${eurTd(fsum('wertAnfang'))}${eurTd(fsum('wertEnde'))}<td></td>${eurTd(fsum('basisertrag'))}${eurTd(fsum('ausschuettungen'))}${eurTd(fsum('vp'))}${eurTd(fsum('taxable'))}${eurTd(fsum('tax'))}</tr></tbody>
       </table></div>
       <div class="facts">
-        ${fact(`Freibetrag ${nx.year}${nx.pooled ? ' (gemeinsam)' : ''}`, fmtEur(nx.total))}${fact('davon durch Vorabpauschale', fmtEur(nx.used))}
+        ${fact(`Freibetrag ${nx.year}${nx.pooled ? ' (gemeinsam)' : ''}`, fmtEur(nx.total))}${fact(nx.expected > 0.005 ? 'davon durch Vorabpauschale und erwartete Ausschüttungen' : 'davon durch Vorabpauschale', fmtEur(nx.used))}
         ${fact(`Restfreibetrag ${nx.year}`, fmtEur(nx.remaining))}${fact('Steuer nach Freibetrag', fmtEur(nx.taxAfter))}
       </div>
       ${nx.banks.length > 1 ? `<div class="tablebox"><table>
@@ -386,11 +391,26 @@ function lotTable(rows, cols) {
 
 // ---------- Reiter 3: Freibetrag ----------
 const potsSum = p => round2(p.aktien + p.allg);
+// Erwartete Ausschüttungen (Schätzung aus dem Vorjahr), im Freistellungsauftrag reserviert
+const NF_PS = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 4 });
+function expectedCard(list) {
+  if (!list || !list.length) return '';
+  const rows = [...list].sort((x, y) => x.date < y.date ? -1 : x.date > y.date ? 1 : secName(x.security).localeCompare(secName(y.security)));
+  return `<div class="card">
+    <div class="card-h"><h2>Erwartete Ausschüttungen bis ${fmtDate(vpInflowDate(YEAR + 1))}</h2><span class="sub">im Freistellungsauftrag reserviert</span></div>
+    <div class="tablebox"><table>
+      <thead><tr><th>Wertpapier</th>${multiDepot() ? '<th>Depot</th>' : ''}<th>erwartet um</th><th>im Vorjahr am</th><th>je Anteil</th><th>Anteile</th><th>brutto</th><th>steuerpflichtig</th><th>Freibetrag</th></tr></thead>
+      <tbody>${rows.map(e => `<tr><td class="txt">${esc(secName(e.security))}</td>${multiDepot() ? `<td class="txt">${esc(depName(e.depot))}</td>` : ''}<td>${fmtDate(e.date)}</td><td class="sub">${fmtDate(e.basisDate)}</td><td>${NF_PS.format(e.ps)}</td><td>${fmtShares(e.shares)}</td>${eurTd(e.gross)}${eurTd(e.taxable)}<td>${e.incomeYear}</td></tr>`).join('')}</tbody>
+    </table></div>
+    <p class="note">Geschätzt aus den Zahlungen des Vorjahres mit dem heutigen Bestand. Zinsen und künftige Käufe sind nicht enthalten. Kommt eine Zahlung früher oder fällt sie anders aus, ändert sich die Reservierung beim nächsten Laden der Datei.</p>
+  </div>`;
+}
 function allowanceBank(b, pooled) {
+  const resv = b.reserved > 0.005 ? [fact('Reserviert', fmtEur(b.reserved))] : [];
   // fsaLeft ist der Stand vor dem Vorschlag; „nach Vorschlag“ = fsaLeft − fsaUsed
   const facts = pooled
-    ? [fact('Bereits genutzt', fmtEur(b.used)), fact('Vorschlag: Gewinn', fmtEur(b.harvested)), fact('davon gegen Verlusttöpfe', fmtEur(potsSum(b.potsUsed))), fact('davon gemeinsamer Freibetrag', fmtEur(b.fsaUsed))]
-    : [fact('Freistellungsauftrag', fmtEur(b.fsa)), fact('Bereits genutzt', fmtEur(b.used)), fact('Frei', fmtEur(b.fsaLeft)), fact('Vorschlag: Gewinn', fmtEur(b.harvested)),
+    ? [fact('Bereits genutzt', fmtEur(b.usedActual)), ...resv, fact('Vorschlag: Gewinn', fmtEur(b.harvested)), fact('davon gegen Verlusttöpfe', fmtEur(potsSum(b.potsUsed))), fact('davon gemeinsamer Freibetrag', fmtEur(b.fsaUsed))]
+    : [fact('Freistellungsauftrag', fmtEur(b.fsa)), fact('Bereits genutzt', fmtEur(b.usedActual)), ...resv, fact('Frei', fmtEur(b.fsaLeft)), fact('Vorschlag: Gewinn', fmtEur(b.harvested)),
       fact('davon gegen Verlusttöpfe', fmtEur(potsSum(b.potsUsed))), fact('Frei nach Vorschlag', fmtEur(Math.max(0, b.fsaLeft - b.fsaUsed)))];
   return `<div class="card">
     <h2>${bankCap} ${esc(b.label)}</h2>
@@ -405,12 +425,13 @@ function renderAllowance() {
     <div class="card">
       <div class="card-h"><h2>Sparerpauschbetrag ${YEAR}</h2><button class="btn" id="csv-fb"${a.rows.length ? '' : ' disabled'}>CSV exportieren</button></div>
       <div class="facts">
-        ${fact(a.pooled ? 'Gesamt (gemeinsam)' : 'Freistellungsaufträge', fmtEur(a.total))}${fact('Bereits genutzt', fmtEur(a.used))}${fact('Verbleibend', fmtEur(a.remaining))}
+        ${fact(a.pooled ? 'Gesamt (gemeinsam)' : 'Freistellungsaufträge', fmtEur(a.total))}${fact('Bereits genutzt', fmtEur(a.used))}${a.reserved > 0.005 ? fact('Reserviert für erwartete Ausschüttungen', fmtEur(a.reserved)) : ''}${fact(a.reserved > 0.005 ? 'Verbleibend nach Reservierung' : 'Verbleibend', fmtEur(a.remaining))}
         ${fact('Vorschlag nutzt Freibetrag', fmtEur(fsaHarvest))}${a.harvested - fsaHarvest > 0.005 ? fact('plus gegen Verlusttöpfe', fmtEur(a.harvested - fsaHarvest)) : ''}
       </div>
       <div class="chart sm" id="c-fb" style="height:120px"></div>
       <p class="note">Verkaufen und sofort zurückkaufen: Der steuerpflichtige Gewinn füllt den freien Betrag, der Einstandskurs steigt, spätere Gewinne fallen niedriger aus. Gerechnet wird je Bank wie die Bank: ein Gewinn wird erst mit ihren Verlusttöpfen verrechnet (Aktiengewinne zuerst mit dem Aktientopf), erst dann greift ihr Freistellungsauftrag. ${a.pooled ? 'Ohne eingetragene Freistellungsaufträge teilen sich die Banken einen gemeinsamen Freibetrag. ' : ''}Verkauft wird je Depot streng nach FIFO, steht ein Lot mit Verlust vorn, endet der Vorschlag für dieses Wertpapier. Ordergebühren und Kursbewegungen zwischen Verkauf und Rückkauf sind nicht berücksichtigt. Gerechnet mit dem letzten Kurs aus der Datei.${a.altSkipped ? ` Wertpapiere, bei denen ein Fonds-Lot von vor 2009 vorn steht, bleiben hier außen vor, solange der Altbestand-Freibetrag (${fmtEur(param('altFreibetrag', YEAR))} je Person) Platz hat: siehe „Altbestand-Freibetrag nutzen“ unten.` : ''}</p>
     </div>
+    ${expectedCard(ui.result.expectedDivs)}
     ${a.banks.map(b => allowanceBank(b, a.pooled)).join('') || '<div class="card"><p class="note">Keine Bank mit Bestand.</p></div>'}
     ${altAllowance(ui.altAlloc)}
     ${decemberCard(ui.dez)}`;

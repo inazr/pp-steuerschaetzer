@@ -30,6 +30,7 @@ export default ({ g, check, near, root }) => {
   check('law rows: status valid, https urls', rows.every(r => ['G', 'B', 'E', 'A'].includes(r.status) && (r.status === 'A' || /^https:\/\//.test(r.url))), rows.filter(r => r.status !== 'A' && !/^https:\/\//.test(r.url)));
   check('law rows: § 56 and BFH present', rows.some(r => r.norm.includes('§ 56')) && rows.some(r => r.norm.includes('VIII R 22/23')));
   check('law: stand iso date', /^\d{4}-\d{2}-\d{2}$/.test(g('LAW_STAND')));
+  check('law rows: expected distributions row', rows.some(r => r.bereich === 'Erwartete Ausschüttungen' && r.status === 'A' && r.norm === 'Annahme des Tools; § 18 Abs. 1 InvStG'));
   // README „Gesetzliche Werte“ ist ein Abzug von lawRows (2026, einzeln, ohne Kirchensteuer): darf nicht still auseinanderlaufen
   const md = readFileSync(join(root, 'README.md'), 'utf8');
   const sect = md.slice(md.indexOf('## Gesetzliche Werte'), md.indexOf('## Grenzen'));
