@@ -13,6 +13,13 @@ function vpInflowDate(year) {
 const DIV_ORPHAN_DAYS = 60;
 // Buchungen derselben Ausschüttung bei verschiedenen Banken liegen wenige Tage auseinander; monatliche Ausschüttungen rund 30 Tage
 const DIV_SAME_DAYS = 7;
+// Erwartete Ausschüttungen: so viele Tage darf eine diesjährige Zahlung vom Jahrestag der Vorjahreszahlung abweichen, und so lange
+// nach dem Jahrestag gilt eine ausbleibende Zahlung noch als erwartet
+const EXPECT_DAYS = 20;
+// Gleiches Datum ein Jahr später (29.02. → 28.02.)
+const nextYearDate = iso => { const md = iso.slice(5); return `${+iso.slice(0, 4) + 1}-${md === '02-29' ? '02-28' : md}`; };
+// Ergebnis mit den erwarteten Ausschüttungen als Erträge (Flag expected): für alles, was den Freistellungsauftrag dafür reserviert
+const withExpected = r => ({ ...r, income: [...(r.income || []), ...(r.expectedIncome || [])] });
 // Stückzahl der Bank gegen Bestand laut Datei: Rundung von Sparplan-Bruchstücken ist kein Datenfehler
 const sharesMatch = (bank, file) => Math.abs(bank - file) <= Math.max(0.01, 0.001 * bank);
 // § 18 Abs. 1 InvStG zählt die Ausschüttungen des Fonds im Kalenderjahr. Zahlt der Fonds am Jahresende, schreibt die Bank oft
@@ -273,6 +280,7 @@ function replay(data, settings, today) {
   // Vorabpauschale eines Jahres für alle offenen Lots. endPrice(list) liefert [Kurs, Datum] zum Jahresende
   // (oder den letzten Kurs für die Prognose). commit = Lots fortschreiben; sonst nur rechnen (Prognose).
   const forecastLots = [];
+  const expectedDivs = [], expPS = new Map(); // erwartete Ausschüttungen; je Stück für Depot|Wertpapier (Prognose)
   const vpYear = (Y, endPrice, commit, label) => {
     const out = [];
     const b = basiszinsOf(settings, Y);
@@ -294,9 +302,10 @@ function replay(data, settings, today) {
         continue;
       }
       if (launch) warnings.push(`${sec.name}: Kurshistorie beginnt am ${isoToDe(launch[0])} – als Neuauflage ${Y} behandelt, der erste Kurs gilt als Wert zu Jahresbeginn (BMF-Schreiben vom 21.05.2019, Rz. 18.7). Ist der Fonds älter, fehlen Kurse in Portfolio Performance.`);
-      const row = { year: Y, depot, security, wertAnfang: 0, wertEnde: 0, basiszins: bz, basiszinsOwn: b.own, basisertrag: 0, wertsteigerung: 0, ausschuettungen: 0, vp: 0, tfs: ft.tfs };
+      const row = { year: Y, depot, security, wertAnfang: 0, wertEnde: 0, basiszins: bz, basiszinsOwn: b.own, basisertrag: 0, wertsteigerung: 0, ausschuettungen: 0, vp: 0, tfs: ft.tfs, ...(commit ? {} : { ausschuettungenErwartet: 0 }) };
       for (const lot of lots) {
-        const aus = (lot.divPS[Y] || 0) * lot.shares;
+        const exp = commit ? 0 : (expPS.get(key) || 0) * lot.shares, aus = (lot.divPS[Y] || 0) * lot.shares + exp;
+        if (!commit) row.ausschuettungenErwartet += exp;
         const r = vpForLot({ wertAnfang: lot.shares * ps, wertEnde: lot.shares * pe, basiszins: bz, ausschuettungen: aus, kaufdatum: lot.buyDate, jahr: Y });
         if (commit) lot.vpCum += r.vp;
         // Prognose je Lot für den Dezember-Effekt: wie oben und ohne Zwölftelung (Kaufdatum vor dem Jahr)
@@ -306,6 +315,7 @@ function replay(data, settings, today) {
         row.wertsteigerung += r.wertsteigerung; row.ausschuettungen += aus; row.vp += r.vp;
       }
       for (const k of ['wertAnfang', 'wertEnde', 'basisertrag', 'wertsteigerung', 'ausschuettungen', 'vp']) row[k] = round2(row[k]);
+      if (!commit) row.ausschuettungenErwartet = round2(row.ausschuettungenErwartet);
       row.taxable = round2(row.vp * (1 - ft.tfs));
       row.tax = round2(row.taxable * rate);
       if (!commit) row.priceDate = end[1];
@@ -352,6 +362,37 @@ function replay(data, settings, today) {
   }
   if (today >= '2018-01-01') switchOver();
   flush(currentYear - 1);
+  // Erwartete Ausschüttungen des laufenden Jahres (Vorabpauschale-Jahr Y): Termine des Vorjahres, deren Jahrestag noch bevorsteht
+  // oder höchstens EXPECT_DAYS zurückliegt und zu denen dieses Jahr noch keine Zahlung (± EXPECT_DAYS) kam. Eine Januar-Gutschrift
+  // für das Vorjahr wird am ersten Werktag Y+1 erwartet. Betrag je Depot: Betrag je Stück des eigenen Kontos, sonst der kleinste
+  // des Termins (wie inheritedDiv), × heutiger Bestand. Nur ausgewählte Depots; die Erträge stehen getrennt von `income`.
+  {
+    const Y = currentYear, cut = new Date(Date.parse(today) - EXPECT_DAYS * 864e5).toISOString().slice(0, 10);
+    const held = new Map(); // security -> [[depot, Bestand]]
+    for (const [key, lots] of queues) {
+      const [depot, security] = key.split('|'), shares = round8(lots.reduce((s, l) => s + l.shares, 0));
+      if (shares > EPS && inView(depot)) { if (!held.has(security)) held.set(security, []); held.get(security).push([depot, shares]); }
+    }
+    for (const [security, holders] of held) {
+      const prev = fundDivs.get(`${security}|${Y - 1}`) || [], cur = (fundDivs.get(`${security}|${Y}`) || []).slice();
+      const sec = secById.get(security), ft = FUND_TYPES[fundTypeOf(settings, sec)];
+      if (!prev.length) {
+        if (cur.length) warnings.push(`${(sec || {}).name || security} hat dieses Jahr ausgeschüttet, für das Vorjahr steht keine Ausschüttung in der Datei – für den Rest des Jahres ist nichts reserviert.`);
+        continue;
+      }
+      const anniv = t => t.date >= `${Y}-01-01` ? vpInflowDate(Y + 1) : nextYearDate(t.date);
+      for (const t of prev.filter(t => anniv(t) >= cut).sort(byDate)) {
+        const a = anniv(t), days = c => Math.abs(Date.parse(c.date) - Date.parse(a)) / 864e5;
+        const hit = cur.filter(c => days(c) <= EXPECT_DAYS).sort((p, q) => days(p) - days(q))[0];
+        if (hit) { cur.splice(cur.indexOf(hit), 1); continue; } // schon gekommen
+        for (const [depot, shares] of holders) {
+          const own = t.entries.find(e => e.depots.includes(depot)), ps = own ? own.ps : Math.min(...t.entries.map(e => e.ps));
+          expectedDivs.push({ security, depot, date: a, basisDate: t.date, ps, shares, gross: round2(ps * shares), taxable: round2(ps * shares * (1 - ft.tfs)), tfs: ft.tfs, incomeYear: +a.slice(0, 4) });
+          expPS.set(depot + '|' + security, (expPS.get(depot + '|' + security) || 0) + ps);
+        }
+      }
+    }
+  }
   // Prognose für das laufende Jahr (fließt im Januar des Folgejahres zu): letzter Kurs statt Kurs zum 31.12.
   const vpForecast = basiszinsOf(settings, currentYear)
     ? vpYear(currentYear, list => list.length ? [list[list.length - 1][1], list[list.length - 1][0]] : null, false, `Prognose Vorabpauschale ${currentYear}`)
@@ -380,6 +421,7 @@ function replay(data, settings, today) {
     lots: [...queues.values()].flat().filter(l => inView(l.depot)),
     vpRows: vpRows.filter(r => inView(r.depot)),
     vpForecast: vpForecast.filter(r => inView(r.depot)), vpForecastLots: forecastLots.filter(r => inView(r.depot)), distributions,
+    expectedDivs, expectedIncome: expectedDivs.map(e => ({ year: e.incomeYear, date: e.date, owner: e.depot, kind: 'div', amount: e.taxable, expected: true })),
     errors, warnings: [...new Set(warnings)], latest, realized, income, veranlagung,
     basiszinsMissing: [...missingBz].sort((a, b) => a - b),
   };
