@@ -113,6 +113,7 @@ const LAW_URL = {
   invstg18: GII + 'invstg_2018/__18.html', invstg19: GII + 'invstg_2018/__19.html', invstg20: GII + 'invstg_2018/__20.html', invstg56: GII + 'invstg_2018/__56.html',
   bfh2223: 'https://www.bundesfinanzhof.de/de/entscheidung/entscheidungen-online/detail/STRE202610013/',
   bmf20190521: 'https://www.bzst.de/SharedDocs/BMF/DE/Downloads/bmf_schreiben_20190521_InvStG_18_anwendungsfragen.pdf?__blob=publicationFile&v=1',
+  bmf: 'https://www.bundesfinanzministerium.de', // Basiszins des neuen Jahres: dort unter „Basiszins zur Berechnung der Vorabpauschale“
 };
 
 // Zeilen mit Zahlen kommen aus LAW/FUND_TYPES/taxRate, damit Anzeige und Rechnung nicht auseinanderlaufen.

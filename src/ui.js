@@ -100,7 +100,7 @@ function recalc() {
 
 // ---------- Fokus über das Neuzeichnen retten ----------
 // Felder werden über ihr data-*-Attribut wiedergefunden (ids der Bankfelder hängen an der Position der Bank), sonst per id.
-const FOCUS_ATTRS = ['data-fsa', 'data-genutzt', 'data-vortrag-aktien', 'data-vortrag-allg', 'data-bank-of', 'data-zins', 'data-ft', 'data-depot', 'data-confirm', 'data-altfb'];
+const FOCUS_ATTRS = ['data-fsa', 'data-genutzt', 'data-vortrag-aktien', 'data-vortrag-allg', 'data-bank-of', 'data-zins', 'data-ft', 'data-depot', 'data-confirm', 'data-altfb', 'data-bz'];
 const focusKey = el => {
   if (!el || el === document.body || !el.isConnected) return null;
   const a = FOCUS_ATTRS.find(n => el.hasAttribute(n));
@@ -301,6 +301,24 @@ function renderAltFb() {
 }
 
 // ---------- Reiter 2: Vorabpauschale ----------
+// Eigener Basiszins: Karte nur, solange ein gebrauchtes Jahr keinen veröffentlichten Wert hat. Sie listet auch Jahre mit eigener
+// Eingabe, damit das Feld beim Tippen nicht verschwindet; leeres Feld löscht den Wert.
+function basiszinsCard() {
+  const own = ui.settings.basiszins || {};
+  const years = [...new Set([...(ui.result.basiszinsMissing || []),
+    ...Object.keys(own).map(Number).filter(y => y <= YEAR && !(y in LAW.basiszins.values))])].sort((a, b) => a - b);
+  if (!years.length) return '';
+  const pct = v => typeof v === 'number' ? (v * 100).toLocaleString('de-DE', { maximumFractionDigits: 3 }) : '';
+  return `<div class="card" id="bz-own">
+    <div class="card-h"><h2>Basiszins noch nicht veröffentlicht</h2></div>
+    <div class="fields">${years.map(y => `<div class="f"><label for="bz-${y}">Basiszins ${y}</label>
+      <div class="in"><input id="bz-${y}" class="num" type="text" inputmode="decimal" autocomplete="off" data-bz="${y}" value="${pct(own[y])}"><span class="u">%</span></div></div>`).join('')}</div>
+    <p class="note">Das BMF veröffentlicht den Basiszins Anfang Januar (<a href="${LAW_URL.bmf}" target="_blank" rel="noopener">bundesfinanzministerium.de</a>, „Basiszins zur Berechnung der Vorabpauschale“). Bis das Tool ihn kennt, rechnet es mit deinem Wert; danach gilt der veröffentlichte.</p>
+  </div>`;
+}
+// Basiszins in Summenzeilen, mit Kennzeichnung der eigenen Eingabe
+const bzLabel = r => `Basiszins ${fmtPct(r.basiszins)}${r.basiszinsOwn ? ' (eigene Eingabe)' : ''}`;
+
 function renderVp() {
   const rows = [...ui.result.vpRows].sort((a, b) => b.year - a.year || secName(a.security).localeCompare(secName(b.security)) || depName(a.depot).localeCompare(depName(b.depot)));
   const years = [...new Set(rows.map(r => r.year))];
@@ -308,7 +326,7 @@ function renderVp() {
     const ys = rows.filter(r => r.year === y);
     const sum = k => ys.reduce((s, r) => s + r[k], 0);
     return ys.map(r => `<tr><td>${r.year}</td>${multiDepot() ? `<td class="txt">${esc(depName(r.depot))}</td>` : ''}<td class="txt">${esc(secName(r.security))}</td>${eurTd(r.wertAnfang)}${eurTd(r.wertEnde)}${eurTd(r.basisertrag)}${eurTd(r.ausschuettungen)}${eurTd(r.vp)}<td>${fmtPct(r.tfs)}</td>${eurTd(r.taxable)}${eurTd(r.tax)}</tr>`).join('')
-      + `<tr class="sum"><td>Summe ${y}</td>${multiDepot() ? '<td></td>' : ''}<td class="txt">Basiszins ${fmtPct(ys[0].basiszins)}</td>${eurTd(sum('wertAnfang'))}${eurTd(sum('wertEnde'))}${eurTd(sum('basisertrag'))}${eurTd(sum('ausschuettungen'))}${eurTd(sum('vp'))}<td></td>${eurTd(sum('taxable'))}${eurTd(sum('tax'))}</tr>`;
+      + `<tr class="sum"><td>Summe ${y}</td>${multiDepot() ? '<td></td>' : ''}<td class="txt">${bzLabel(ys[0])}</td>${eurTd(sum('wertAnfang'))}${eurTd(sum('wertEnde'))}${eurTd(sum('basisertrag'))}${eurTd(sum('ausschuettungen'))}${eurTd(sum('vp'))}<td></td>${eurTd(sum('taxable'))}${eurTd(sum('tax'))}</tr>`;
   }).join('');
   const fc = ui.result.vpForecast, fsum = k => fc.reduce((s, r) => s + r[k], 0);
   const nx = ledgerNextYear(ui.result, ui.data, S(), YEAR);
@@ -318,7 +336,7 @@ function renderVp() {
       <div class="tablebox"><table>
         <thead><tr>${multiDepot() ? '<th>Depot</th>' : ''}<th>Wertpapier</th><th>Wert 01.01.</th><th>Wert aktuell</th><th>Kurs vom</th><th>Basisertrag</th><th>Ausschüttungen bisher</th><th>Vorabpauschale</th><th>Steuerpflichtig</th><th>Steuer</th></tr></thead>
         <tbody>${fc.map(r => `<tr>${multiDepot() ? `<td class="txt">${esc(depName(r.depot))}</td>` : ''}<td class="txt">${esc(secName(r.security))}</td>${eurTd(r.wertAnfang)}${eurTd(r.wertEnde)}<td class="sub">${esc(fmtDate(r.priceDate))}</td>${eurTd(r.basisertrag)}${eurTd(r.ausschuettungen)}${eurTd(r.vp)}${eurTd(r.taxable)}${eurTd(r.tax)}</tr>`).join('')}
-        <tr class="sum"><td class="txt">Summe · Basiszins ${fmtPct(fc[0].basiszins)}</td>${multiDepot() ? '<td></td>' : ''}${eurTd(fsum('wertAnfang'))}${eurTd(fsum('wertEnde'))}<td></td>${eurTd(fsum('basisertrag'))}${eurTd(fsum('ausschuettungen'))}${eurTd(fsum('vp'))}${eurTd(fsum('taxable'))}${eurTd(fsum('tax'))}</tr></tbody>
+        <tr class="sum"><td class="txt">Summe · ${bzLabel(fc[0])}</td>${multiDepot() ? '<td></td>' : ''}${eurTd(fsum('wertAnfang'))}${eurTd(fsum('wertEnde'))}<td></td>${eurTd(fsum('basisertrag'))}${eurTd(fsum('ausschuettungen'))}${eurTd(fsum('vp'))}${eurTd(fsum('taxable'))}${eurTd(fsum('tax'))}</tr></tbody>
       </table></div>
       <div class="facts">
         ${fact(`Freibetrag ${nx.year}${nx.pooled ? ' (gemeinsam)' : ''}`, fmtEur(nx.total))}${fact('davon durch Vorabpauschale', fmtEur(nx.used))}
@@ -330,7 +348,7 @@ function renderVp() {
       </table></div>` : ''}
       <p class="note">Die Vorabpauschale fließt im Januar ${nx.year} zu und verbraucht den Freibetrag ${nx.year}, nicht den von ${YEAR}. Je Bank wird sie zuerst mit dem allgemeinen Verlusttopf zum Jahresende ${YEAR} verrechnet, dann mit dem Freistellungsauftrag dieser Bank; abgebucht wird nur die Steuer danach. ${nx.pooled ? 'Ohne eingetragene Freistellungsaufträge ist der Freibetrag gemeinsam gerechnet. ' : ''}Fällt der Kurs bis 31.12., sinkt die Vorabpauschale. Ausschüttungen, Verkäufe und Zinsen ${nx.year} sind nicht eingerechnet.</p>
     </div>` : '';
-  $('#p1').innerHTML = forecast + `
+  $('#p1').innerHTML = basiszinsCard() + forecast + `
     <div class="card">
       <div class="card-h"><h2>Vorabpauschale je Jahr</h2><span class="sub">Brutto vor Teilfreistellung · fließt am ersten Werktag des Folgejahres zu</span></div>
       ${rows.length ? '<div class="chart" id="c-vp"></div>' : '<p class="note">Keine Vorabpauschale angefallen (oder keine Fonds mit Kursen zu Jahresbeginn und -ende).</p>'}
@@ -585,6 +603,7 @@ document.addEventListener('change', e => {
     ui.settings[el.id === 'p-fix' ? 'gebuehrFix' : 'gebuehrProz'] = v;
   }
   else if (el.dataset.ft) ui.settings.fundTypes = { ...ui.settings.fundTypes, [el.dataset.ft]: el.value };
+  else if (el.dataset.bz) ui.settings.basiszins = setBasiszins(ui.settings.basiszins, +el.dataset.bz, el.value);
   else if (bankSetting(el)) { save(); later(recalc); return; } // nur Verrechnung neu, kein FIFO-Neulauf
   else if (el.dataset.depot) {
     ui.depots = $$('[data-depot]').filter(x => x.checked).map(x => x.dataset.depot);
