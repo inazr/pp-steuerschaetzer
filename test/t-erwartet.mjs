@@ -82,6 +82,14 @@ export default ({ g, check, near }) => {
   r = run(BUY, [...M25, ...M26], '2026-12-01');
   check('E13: monthly payer → only December', ED(r).length === 1 && ED(r)[0].date === '2026-12-15', ED(r).map(e => e.date));
 
+  // E16: Jahreszahler, Gutschrift wechselt das Vorabpauschale-Jahr: 03.01.2025 (zählt für 2025) und 02.01.2026 (erster Werktag,
+  // zählt für 2025). Die Zahlung vom 02.01.2026 ist die diesjährige zur Vorjahreszahlung vom 03.01.2025 – nicht noch einmal erwarten
+  r = run(BUY, [div('2025-01-03', ['A'], 40, 100), div('2026-01-02', ['A'], 40, 100)], '2026-01-10');
+  check('E16: January credit counts as this year\'s payment', ED(r).length === 1 && ED(r)[0].date === '2027-01-04' && near(r.vpForecast[0].ausschuettungenErwartet, 40), ED(r).map(e => e.date));
+  // E17: Gutschrift 02.01.2025 (zählt für 2024) und 05.01.2026 (zählt für 2026): im Vorjahr gab es eine Zahlung → kein Hinweis
+  r = run(BUY, [div('2025-01-02', ['A'], 40, 100), div('2026-01-05', ['A'], 40, 100)], '2026-06-01');
+  check('E17: no false "no distribution last year" hint', !r.warnings.some(w => w.includes('hat dieses Jahr ausgeschüttet')), r.warnings);
+
   // E14: Jahrestag
   check('E14: anniversary', g('nextYearDate')('2025-12-18') === '2026-12-18' && g('nextYearDate')('2024-02-29') === '2025-02-28');
 
@@ -96,6 +104,7 @@ export default ({ g, check, near }) => {
   let a = opt(we(r1), d1, SET, 2026);
   const fa = opt(r1, d1, SET, 2026);
   check('L1: reserves the taxable expected amount', near(a.reserved, 28) && a.used === fa.used && near(a.remaining, fa.remaining - 28) && fa.reserved === 0, [a.reserved, a.used, fa.used, a.remaining, fa.remaining]);
+  check('L1b: factual free amount for header and planner', near(a.free, fa.remaining) && near(fa.free, fa.remaining), [a.free, fa.free, fa.remaining]);
   a = opt(we(r1), d1, { ...SET, genutzt: { '2026|A': 300 } }, 2026);
   check('L2: typed used amount plus reservation', near(a.used, 300) && near(a.reserved, 28) && near(a.remaining, 672), [a.used, a.reserved, a.remaining]);
   a = opt(we(r1), d1, { ...SET, vortrag: { '2026|A': { aktien: null, allg: 1000 } } }, 2026);

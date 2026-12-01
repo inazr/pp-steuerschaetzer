@@ -45,8 +45,10 @@ function optVpByYear(vpRows, data, t) {
 }
 
 function optAllowance(a, t) {
-  const harvest = Math.min(a.harvested, a.remaining);
-  const parts = [['Bereits genutzt', a.used, t.ink3], ['Vorschlag', harvest, t.series[0]], ['Noch frei', Math.max(0, a.total - a.used - harvest), t.line]];
+  // remaining ist der Rest nach Reservierung für erwartete Ausschüttungen; die Reservierung ist nicht frei
+  const harvest = Math.min(a.harvested, a.remaining), reserved = a.reserved > 0.005 ? a.reserved : 0;
+  const parts = [['Bereits genutzt', a.used, t.ink3], ...(reserved ? [['Reserviert', reserved, t.ink2]] : []), ['Vorschlag', harvest, t.series[0]],
+    ['Noch frei', Math.max(0, a.total - a.used - reserved - harvest), t.line]];
   return {
     ...chartBase(t),
     grid: { left: 8, right: 40, top: 36, bottom: 8, containLabel: true },

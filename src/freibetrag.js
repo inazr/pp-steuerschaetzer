@@ -78,7 +78,8 @@ function optimizeAllowance(result, data, settings, year) {
   const reserved = round2(active.reduce((s, b) => s + b.reserved, 0));
   const remaining = led.pooled ? round2(Math.max(0, led.spb - usedAll)) : round2(active.reduce((s, b) => s + b.fsaLeft, 0));
   // gemeinsamer Modus: taxOf rundet den Topf je Schritt, die genutzten Beträge liegen zusammen nie über spb
-  return { banks, pooled: led.pooled, total, used, reserved, remaining, rows, harvested: round2(rows.reduce((s, r) => s + r.gainTaxable, 0)), altSkipped };
+  // free = tatsächlich frei (wie die Bank): Kopfzeile und Verkaufsplanung
+  return { banks, pooled: led.pooled, total, used, reserved, remaining, free: round2(remaining + reserved), rows, harvested: round2(rows.reduce((s, r) => s + r.gainTaxable, 0)), altSkipped };
 }
 
 // Abschnitt „Altbestand-Freibetrag nutzen“ (Spec §4): Fonds-Lots vor 2009 an den FIFO-Spitzen verkaufen (und zurückkaufen),

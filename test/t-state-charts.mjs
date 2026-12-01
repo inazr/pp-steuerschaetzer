@@ -93,6 +93,10 @@ export default ({ g, check, near }) => {
   const oa = g('optAllowance')({ total: 1000, used: 300, remaining: 700, harvested: 650 }, TOK);
   const vals = oa.series.map(s => s.data[0]);
   check('chart allowance: segments sum to total', near(vals.reduce((a, b) => a + b, 0), 1000) && near(vals[0], 300) && near(vals[1], 650) && near(vals[2], 50), vals);
+  const ob = g('optAllowance')({ total: 1000, used: 300, reserved: 100, remaining: 600, harvested: 650 }, TOK);
+  const seg = Object.fromEntries(ob.series.map(s => [s.name, s.data[0]]));
+  check('chart allowance: reservation is its own segment, not free', near(seg['Reserviert'], 100) && near(seg['Vorschlag'], 600) && near(seg['Noch frei'], 0)
+    && near(Object.values(seg).reduce((a, b) => a + b, 0), 1000), seg);
 
   // Wasserfall
   const lot = (sec) => ({ depot: 'A', security: sec, buyDate: '2020-01-01', cost: 50, vpCum: 0, shares: 10 });

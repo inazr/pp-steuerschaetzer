@@ -140,7 +140,7 @@ function renderKpis() {
       `steuerpflichtig ${fmtEur(vpPrev.reduce((s, x) => s + x.taxable, 0))} · Steuer ${fmtEur(vpPrev.reduce((s, x) => s + x.tax, 0))} · ${depotScope(ui.depots, ui.data.portfolios.length)}`],
     (fc => [`Vorabpauschale ${YEAR} (Prognose)`, fc.length ? fmtEur(fc.reduce((s, x) => s + x.vp, 0)) : '–',
       fc.length ? `steuerpflichtig ${fmtEur(fc.reduce((s, x) => s + x.taxable, 0))} · Steuer ${fmtEur(fc.reduce((s, x) => s + x.tax, 0))} · fällig Januar ${YEAR + 1}` : 'keine Prognose möglich'])(r.vpForecast),
-    [`Freibetrag ${YEAR} frei`, fmtEur(round2(ui.alloc.remaining + ui.alloc.reserved)), `von ${fmtEur(ui.alloc.total)} · genutzt ${fmtEur(ui.alloc.used)}${ui.alloc.reserved > 0.005 ? ` · reserviert ${fmtEur(ui.alloc.reserved)}` : ''} · ${nBanks(ui.led.banks.filter(b => b.active).length)}${ui.led.pooled ? ' gemeinsam' : ''}`],
+    [`Freibetrag ${YEAR} frei`, fmtEur(ui.alloc.free), `von ${fmtEur(ui.alloc.total)} · genutzt ${fmtEur(ui.alloc.used)}${ui.alloc.reserved > 0.005 ? ` · reserviert ${fmtEur(ui.alloc.reserved)}` : ''} · ${nBanks(ui.led.banks.filter(b => b.active).length)}${ui.led.pooled ? ' gemeinsam' : ''}`],
     ['Steuersatz', fmtPct(taxRate(ui.settings, YEAR)), ui.settings.kirchensteuer ? 'inkl. Soli und Kirchensteuer' : 'inkl. Soli'],
   ];
   $('#kpis').innerHTML = k.map(([l, v, d]) => `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="d">${d.split(' · ').map(x => `<span class="nw">${x}</span>`).join(' · ')}</div></div>`).join('');
@@ -351,7 +351,7 @@ function renderVp() {
         <thead><tr><th>Bank</th>${nx.pooled ? '' : '<th>Freistellungsauftrag</th>'}<th>durch Vorabpauschale</th>${nx.pooled ? '' : `<th>Restfreibetrag ${nx.year}</th>`}</tr></thead>
         <tbody>${nx.banks.map(b => `<tr><td class="txt">${esc(b.label)}</td>${nx.pooled ? '' : eurTd(b.fsa)}${eurTd(b.used)}${nx.pooled ? '' : eurTd(b.fsaLeft)}</tr>`).join('')}</tbody>
       </table></div>` : ''}
-      <p class="note">Die Vorabpauschale fließt im Januar ${nx.year} zu und verbraucht den Freibetrag ${nx.year}, nicht den von ${YEAR}. Je Bank wird sie zuerst mit dem allgemeinen Verlusttopf zum Jahresende ${YEAR} verrechnet, dann mit dem Freistellungsauftrag dieser Bank; abgebucht wird nur die Steuer danach. ${nx.pooled ? 'Ohne eingetragene Freistellungsaufträge ist der Freibetrag gemeinsam gerechnet. ' : ''}Fällt der Kurs bis 31.12., sinkt die Vorabpauschale. Ausschüttungen, Verkäufe und Zinsen ${nx.year} sind nicht eingerechnet.</p>
+      <p class="note">Die Vorabpauschale fließt im Januar ${nx.year} zu und verbraucht den Freibetrag ${nx.year}, nicht den von ${YEAR}. Je Bank wird sie zuerst mit dem allgemeinen Verlusttopf zum Jahresende ${YEAR} verrechnet, dann mit dem Freistellungsauftrag dieser Bank; abgebucht wird nur die Steuer danach. ${nx.pooled ? 'Ohne eingetragene Freistellungsaufträge ist der Freibetrag gemeinsam gerechnet. ' : ''}Fällt der Kurs bis 31.12., sinkt die Vorabpauschale. ${nx.expected > 0.005 ? `Erwartete Ausschüttungen mit Gutschrift im Januar ${nx.year} sind eingerechnet; weitere Ausschüttungen, Verkäufe und Zinsen ${nx.year} nicht.` : `Ausschüttungen, Verkäufe und Zinsen ${nx.year} sind nicht eingerechnet.`}</p>
     </div>` : '';
   $('#p1').innerHTML = basiszinsCard() + forecast + `
     <div class="card">
@@ -397,12 +397,12 @@ function expectedCard(list) {
   if (!list || !list.length) return '';
   const rows = [...list].sort((x, y) => x.date < y.date ? -1 : x.date > y.date ? 1 : secName(x.security).localeCompare(secName(y.security)));
   return `<div class="card">
-    <div class="card-h"><h2>Erwartete Ausschüttungen bis ${fmtDate(vpInflowDate(YEAR + 1))}</h2><span class="sub">im Freistellungsauftrag reserviert</span></div>
+    <div class="card-h"><h2>Erwartete Ausschüttungen bis ${fmtDate(vpInflowDate(YEAR + 1))}</h2><span class="sub">Schätzung aus dem Vorjahr</span></div>
     <div class="tablebox"><table>
       <thead><tr><th>Wertpapier</th>${multiDepot() ? '<th>Depot</th>' : ''}<th>erwartet um</th><th>im Vorjahr am</th><th>je Anteil</th><th>Anteile</th><th>brutto</th><th>steuerpflichtig</th><th>Freibetrag</th></tr></thead>
       <tbody>${rows.map(e => `<tr><td class="txt">${esc(secName(e.security))}</td>${multiDepot() ? `<td class="txt">${esc(depName(e.depot))}</td>` : ''}<td>${fmtDate(e.date)}</td><td class="sub">${fmtDate(e.basisDate)}</td><td>${NF_PS.format(e.ps)}</td><td>${fmtShares(e.shares)}</td>${eurTd(e.gross)}${eurTd(e.taxable)}<td>${e.incomeYear}</td></tr>`).join('')}</tbody>
     </table></div>
-    <p class="note">Geschätzt aus den Zahlungen des Vorjahres mit dem heutigen Bestand. Zinsen und künftige Käufe sind nicht enthalten. Kommt eine Zahlung früher oder fällt sie anders aus, ändert sich die Reservierung beim nächsten Laden der Datei.</p>
+    <p class="note">Geschätzt aus den Zahlungen des Vorjahres mit dem heutigen Bestand. ${list.some(e => e.incomeYear === YEAR) ? `Zahlungen mit Freibetrag ${YEAR} sind oben im Freistellungsauftrag reserviert, nach den Verlusttöpfen. ` : ''}${list.some(e => e.incomeYear > YEAR) ? `Zahlungen mit Freibetrag ${YEAR + 1} zählen in der Vorschau des Folgejahres im Reiter „Vorabpauschale“. ` : ''}Zinsen und künftige Käufe sind nicht enthalten. Kommt eine Zahlung früher oder fällt sie anders aus, ändert sich die Reservierung beim nächsten Laden der Datei.</p>
   </div>`;
 }
 function allowanceBank(b, pooled) {
@@ -494,7 +494,7 @@ function renderPlan() {
         <button class="btn primary" type="submit">Berechnen</button>
         ${p ? '<button class="btn" type="button" id="csv-plan">CSV exportieren</button>' : ''}
       </form>
-      <p class="note">Verkauft wird je Depot nach FIFO; zwischen Wertpapieren wählt der Plan immer den Lot mit der geringsten Steuer je Euro netto. Gerechnet wird wie die Bank im Jahressaldo: Die Verkäufe kommen zu den Erträgen ${YEAR} ihrer Bank hinzu, Gewinne werden mit den Verlusttöpfen verrechnet und dann mit dem Freistellungsauftrag (${fmtEur(ui.alloc.remaining)} frei). Verluste geben bereits genutzten Freibetrag wieder frei oder führen zur <b>Erstattung</b> schon gezahlter Steuer (negative Steuer); Aktienverluste nur mit Aktiengewinnen, sonst wachsen sie den Aktientopf. Die feste Gebühr fällt einmal je Depot und Wertpapier an; Gebühren mindern den steuerpflichtigen Gewinn. Steuerbasis Δ und Freibetrag Δ zeigen, wie sich die Zeile auf das Jahr ihrer Bank auswirkt.</p>
+      <p class="note">Verkauft wird je Depot nach FIFO; zwischen Wertpapieren wählt der Plan immer den Lot mit der geringsten Steuer je Euro netto. Gerechnet wird wie die Bank im Jahressaldo: Die Verkäufe kommen zu den Erträgen ${YEAR} ihrer Bank hinzu, Gewinne werden mit den Verlusttöpfen verrechnet und dann mit dem Freistellungsauftrag (${fmtEur(ui.alloc.free)} frei). Verluste geben bereits genutzten Freibetrag wieder frei oder führen zur <b>Erstattung</b> schon gezahlter Steuer (negative Steuer); Aktienverluste nur mit Aktiengewinnen, sonst wachsen sie den Aktientopf. Die feste Gebühr fällt einmal je Depot und Wertpapier an; Gebühren mindern den steuerpflichtigen Gewinn. Steuerbasis Δ und Freibetrag Δ zeigen, wie sich die Zeile auf das Jahr ihrer Bank auswirkt.</p>
       ${p ? `<div class="facts">
         ${fact('Brutto-Erlös', fmtEur(p.gross))}${fact('Gebühren', fmtEur(p.fees))}${taxFact(p.tax)}${fact('Netto', fmtEur(p.net))}
         ${p.allowanceUsed < -0.005 ? fact('Freibetrag frei geworden', fmtEur(-p.allowanceUsed)) : fact('Freibetrag genutzt', fmtEur(p.allowanceUsed))}

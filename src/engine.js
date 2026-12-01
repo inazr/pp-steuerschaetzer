@@ -374,10 +374,15 @@ function replay(data, settings, today) {
       if (shares > EPS && inView(depot)) { if (!held.has(security)) held.set(security, []); held.get(security).push([depot, shares]); }
     }
     for (const [security, holders] of held) {
-      const prev = fundDivs.get(`${security}|${Y - 1}`) || [], cur = (fundDivs.get(`${security}|${Y}`) || []).slice();
+      // Diesjährige Zahlungen nach Datum, nicht nach Vorabpauschale-Jahr: eine Gutschrift bis zum ersten Werktag (zählt für das
+      // Vorjahr) ist trotzdem die Zahlung dieses Jahres zum Termin des Vorjahres
+      const prev = fundDivs.get(`${security}|${Y - 1}`) || [];
+      const cur = [...(fundDivs.get(`${security}|${Y}`) || []), ...prev.filter(t => t.date >= `${Y}-01-01`)];
       const sec = secById.get(security), ft = FUND_TYPES[fundTypeOf(settings, sec)];
       if (!prev.length) {
-        if (cur.length) warnings.push(`${(sec || {}).name || security} hat dieses Jahr ausgeschüttet, für das Vorjahr steht keine Ausschüttung in der Datei – für den Rest des Jahres ist nichts reserviert.`);
+        // Zahlung im Vorjahr auch dann, wenn ihre Gutschrift am ersten Werktag noch zum Jahr davor zählte
+        const paidLastYear = (fundDivs.get(`${security}|${Y - 2}`) || []).some(t => t.date >= `${Y - 1}-01-01`);
+        if (cur.length && !paidLastYear) warnings.push(`${(sec || {}).name || security} hat dieses Jahr ausgeschüttet, für das Vorjahr steht keine Ausschüttung in der Datei – für den Rest des Jahres ist nichts reserviert.`);
         continue;
       }
       const anniv = t => t.date >= `${Y}-01-01` ? vpInflowDate(Y + 1) : nextYearDate(t.date);
