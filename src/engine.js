@@ -275,8 +275,9 @@ function replay(data, settings, today) {
   const forecastLots = [];
   const vpYear = (Y, endPrice, commit, label) => {
     const out = [];
-    const bz = param('basiszins', Y);
-    if (bz <= 0) return out;
+    const b = basiszinsOf(settings, Y);
+    if (!b || b.value <= 0) return out;
+    const bz = b.value;
     const rate = taxRate(settings, Y);
     for (const [key, lots] of [...queues.entries()].filter(([, l]) => l.length)) {
       const [depot, security] = key.split('|');
@@ -293,7 +294,7 @@ function replay(data, settings, today) {
         continue;
       }
       if (launch) warnings.push(`${sec.name}: Kurshistorie beginnt am ${isoToDe(launch[0])} – als Neuauflage ${Y} behandelt, der erste Kurs gilt als Wert zu Jahresbeginn (BMF-Schreiben vom 21.05.2019, Rz. 18.7). Ist der Fonds älter, fehlen Kurse in Portfolio Performance.`);
-      const row = { year: Y, depot, security, wertAnfang: 0, wertEnde: 0, basiszins: bz, basisertrag: 0, wertsteigerung: 0, ausschuettungen: 0, vp: 0, tfs: ft.tfs };
+      const row = { year: Y, depot, security, wertAnfang: 0, wertEnde: 0, basiszins: bz, basiszinsOwn: b.own, basisertrag: 0, wertsteigerung: 0, ausschuettungen: 0, vp: 0, tfs: ft.tfs };
       for (const lot of lots) {
         const aus = (lot.divPS[Y] || 0) * lot.shares;
         const r = vpForLot({ wertAnfang: lot.shares * ps, wertEnde: lot.shares * pe, basiszins: bz, ausschuettungen: aus, kaufdatum: lot.buyDate, jahr: Y });
@@ -314,9 +315,11 @@ function replay(data, settings, today) {
   };
   // Bestand, für den eine Vorabpauschale anfällt: nur dann fehlt ein Basiszins wirklich (Einzelaktien, sonstige Wertpapiere brauchen keinen)
   const holdsVpFunds = () => [...queues.entries()].some(([key, lots]) => lots.length && FUND_TYPES[fundTypeOf(settings, secById.get(key.split('|')[1]))].vp);
+  // Jahre ohne Basiszins (weder veröffentlicht noch selbst eingetragen), in denen er gebraucht wird: Eingabe im Reiter Vorabpauschale
+  const missingBz = new Set(), BZ_HINT = ' – im Reiter Vorabpauschale eintragen';
   const yearEnd = Y => {
-    if (!hasParam('basiszins', Y)) {
-      if (Y >= 2018 && holdsVpFunds()) warnings.push(`Kein Basiszins für ${Y} hinterlegt – Vorabpauschale ${Y} nicht berechnet`);
+    if (!basiszinsOf(settings, Y)) {
+      if (Y >= 2018 && holdsVpFunds()) { missingBz.add(Y); warnings.push(`Kein Basiszins für ${Y} hinterlegt – Vorabpauschale ${Y} nicht berechnet${BZ_HINT}`); }
       return;
     }
     vpRows.push(...vpYear(Y, list => { const p = priceOnOrBefore(list, `${Y}-12-31`); return p === null ? null : [p, `${Y}-12-31`]; }, true, `Vorabpauschale ${Y}`));
@@ -350,10 +353,13 @@ function replay(data, settings, today) {
   if (today >= '2018-01-01') switchOver();
   flush(currentYear - 1);
   // Prognose für das laufende Jahr (fließt im Januar des Folgejahres zu): letzter Kurs statt Kurs zum 31.12.
-  const vpForecast = hasParam('basiszins', currentYear)
+  const vpForecast = basiszinsOf(settings, currentYear)
     ? vpYear(currentYear, list => list.length ? [list[list.length - 1][1], list[list.length - 1][0]] : null, false, `Prognose Vorabpauschale ${currentYear}`)
     : [];
-  if (!hasParam('basiszins', currentYear) && holdsVpFunds()) warnings.push(`Kein Basiszins für ${currentYear} hinterlegt – Prognose der Vorabpauschale nicht berechnet`);
+  if (!basiszinsOf(settings, currentYear) && holdsVpFunds()) {
+    missingBz.add(currentYear);
+    warnings.push(`Kein Basiszins für ${currentYear} hinterlegt – Prognose der Vorabpauschale nicht berechnet${BZ_HINT}`);
+  }
 
   // VP des Jahres Y fließt am ersten Werktag des Folgejahres zu; Zinsen je Konto
   // (vpRows gibt es nur für abgeschlossene Jahre: der Ertrag zählt ab Jahresbeginn, auch in den Tagen vor dem ersten Werktag)
@@ -375,5 +381,6 @@ function replay(data, settings, today) {
     vpRows: vpRows.filter(r => inView(r.depot)),
     vpForecast: vpForecast.filter(r => inView(r.depot)), vpForecastLots: forecastLots.filter(r => inView(r.depot)), distributions,
     errors, warnings: [...new Set(warnings)], latest, realized, income, veranlagung,
+    basiszinsMissing: [...missingBz].sort((a, b) => a - b),
   };
 }

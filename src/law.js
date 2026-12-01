@@ -51,6 +51,12 @@ function param(name, year) {
   return p.values[best];
 }
 const hasParam = (name, year) => { try { param(name, year); return true; } catch { return false; } };
+// Basiszins eines Jahres: veröffentlicht (LAW) schlägt die eigene Eingabe (settings.basiszins); { value, own } oder null
+function basiszinsOf(settings, year) {
+  if (year in LAW.basiszins.values) return { value: LAW.basiszins.values[year], own: false };
+  const v = ((settings && settings.basiszins) || {})[year];
+  return typeof v === 'number' && Number.isFinite(v) ? { value: v, own: true } : null;
+}
 
 // Abgeltungsteuer + Soli (+ Kirchensteuer mit Ermäßigung nach § 32d Abs. 1 S. 3 EStG)
 function taxRate(settings, year) {
@@ -116,8 +122,13 @@ function lawRows(settings, year) {
   const eur0 = x => new Intl.NumberFormat('de-DE', { maximumFractionDigits: 0 }).format(x) + ' €';
   const row = (bereich, wert, status, norm, url = '') => ({ bereich, wert, status, norm, url });
   const joint = settings.veranlagung === 'joint';
-  const bz = Object.entries(LAW.basiszins.values).sort((a, b) => b[0] - a[0])
-    .map(([y, v]) => row('Basiszins', `${y}: ${fmtPct(v)}`, 'G', `§ 18 Abs. 4 InvStG; ${LAW.basiszins.source[y]}`, LAW.basiszins.url[y]));
+  // Veröffentlichte Jahre und eigene Eingaben für Jahre ohne veröffentlichten Wert, neuestes Jahr zuerst
+  const ownBz = Object.keys(settings.basiszins || {}).map(Number).filter(y => basiszinsOf(settings, y) && basiszinsOf(settings, y).own);
+  const bz = [...Object.keys(LAW.basiszins.values).map(Number), ...ownBz].sort((a, b) => b - a).map(y => {
+    const { value, own } = basiszinsOf(settings, y);
+    return own ? row('Basiszins', `${y}: ${fmtPct(value)} (eigene Eingabe)`, 'A', 'Eigene Eingabe; BMF-Schreiben noch nicht berücksichtigt')
+      : row('Basiszins', `${y}: ${fmtPct(value)}`, 'G', `§ 18 Abs. 4 InvStG; ${LAW.basiszins.source[y]}`, LAW.basiszins.url[y]);
+  });
   const ft = FUND_TYPES, tfs = k => `${ft[k].label} ${pct(ft[k].tfs)}`;
   const spbYears = Object.keys(LAW.sparerpauschbetrag.values).map(Number).sort((a, b) => a - b);
   const spbText = spbYears.map((y, i) => {
