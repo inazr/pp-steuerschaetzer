@@ -148,6 +148,14 @@ function replay(data, settings, today) {
     const own = t.entries.find(e => e.depots.includes(depot));
     return s + (own ? own.ps : Math.min(...t.entries.map(e => e.ps)));
   }, 0);
+  // Zugang ohne Wert (Einlieferung oder Übertrag ohne Gegenbuchung): Einstand 0, Gewinn und Steuer fallen zu hoch aus.
+  // Bei Einzelaktien kann 0 € nach Kapitalmaßnahmen richtig sein (§ 20 Abs. 4a EStG)
+  const zeroInflow = (ev, what) => {
+    if (ev.amount > 0 || !inView(ev.depot)) return;
+    const sec = secById.get(ev.security);
+    warnings.push(`${what} ohne Wert am ${isoToDe(ev.date)}: ${(sec || {}).name || ev.security} in ${depName(ev.depot)} – Einstand 0 €, Gewinn und Steuer fallen zu hoch aus. Einstandswert in Portfolio Performance eintragen.`
+      + (fundTypeOf(settings, sec) === 'einzelaktie' ? ' Bei Kapitalmaßnahmen (z. B. Abspaltung, Gratisaktien) kann 0 € richtig sein (§ 20 Abs. 4a EStG).' : ''));
+  };
   const buy = ev => {
     if (!(ev.shares > EPS)) return;
     const y = +ev.date.slice(0, 4), seen = inheritedDiv(ev.depot, ev.security, y);
@@ -221,7 +229,8 @@ function replay(data, settings, today) {
         }
         return;
       }
-      case 'BUY': case 'DELIVERY_INBOUND': return buy(ev);
+      case 'BUY': return buy(ev);
+      case 'DELIVERY_INBOUND': zeroInflow(ev, 'Einlieferung'); return buy(ev);
       case 'SELL': {
         const { pieces, missing } = takeFrom(ev);
         if (missing) oversold(ev, missing);
@@ -246,7 +255,7 @@ function replay(data, settings, today) {
       case 'TRANSFER_OUT': case 'TRANSFER_IN': {
         const p = pairs.get(ev.transferKey);
         if (!p || !p.out || !p.in) {
-          if (ev.type === 'TRANSFER_IN') return buy(ev);
+          if (ev.type === 'TRANSFER_IN') { zeroInflow(ev, 'Übertrag ohne Gegenbuchung und'); return buy(ev); }
           const { missing } = takeFrom(ev); if (missing) oversold(ev, missing); return;
         }
         if (p.done) return;
