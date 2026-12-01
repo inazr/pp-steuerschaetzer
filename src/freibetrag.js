@@ -68,15 +68,17 @@ function optimizeAllowance(result, data, settings, year) {
     }
     if (led.pooled) poolLeft = left;
     const hint = start.allg > 0 ? `Verluste von ${fmtEur(start.allg)} werden zuerst verrechnet. Alternative: bis 15.12. Verlustbescheinigung beantragen, dann wirkt der Freistellungsauftrag sofort.` : '';
-    banks.push({ key: b.key, label: b.label, fsa: b.fsa, used: b.used, fsaLeft: b.fsaLeft, potsStart: start, rows: brows,
+    banks.push({ key: b.key, label: b.label, fsa: b.fsa, used: b.used, usedActual: b.usedActual, reserved: b.reserved, fsaLeft: b.fsaLeft, potsStart: start, rows: brows,
       harvested: round2(brows.reduce((s, r) => s + r.gainTaxable, 0)), potsUsed, fsaUsed: round2(leftStart - left), leftStart, hint });
     rows.push(...brows);
   }
   const total = led.pooled ? led.spb : round2(active.reduce((s, b) => s + b.fsa, 0));
-  const used = round2(active.reduce((s, b) => s + b.used, 0));
-  const remaining = led.pooled ? round2(Math.max(0, led.spb - used)) : round2(active.reduce((s, b) => s + b.fsaLeft, 0));
+  // used = tatsächlich genutzt (wie die Bank); reserved = für erwartete Ausschüttungen; remaining nach Reservierung
+  const usedAll = round2(active.reduce((s, b) => s + b.used, 0)), used = round2(active.reduce((s, b) => s + b.usedActual, 0));
+  const reserved = round2(active.reduce((s, b) => s + b.reserved, 0));
+  const remaining = led.pooled ? round2(Math.max(0, led.spb - usedAll)) : round2(active.reduce((s, b) => s + b.fsaLeft, 0));
   // gemeinsamer Modus: taxOf rundet den Topf je Schritt, die genutzten Beträge liegen zusammen nie über spb
-  return { banks, pooled: led.pooled, total, used, remaining, rows, harvested: round2(rows.reduce((s, r) => s + r.gainTaxable, 0)), altSkipped };
+  return { banks, pooled: led.pooled, total, used, reserved, remaining, rows, harvested: round2(rows.reduce((s, r) => s + r.gainTaxable, 0)), altSkipped };
 }
 
 // Abschnitt „Altbestand-Freibetrag nutzen“ (Spec §4): Fonds-Lots vor 2009 an den FIFO-Spitzen verkaufen (und zurückkaufen),

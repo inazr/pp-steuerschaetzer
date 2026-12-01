@@ -140,12 +140,15 @@ function ledger(result, data, settings, year) {
     const vortragComputed = pots, o = ov(year);
     const potsStart = o ? mergePots(o, vortragComputed) : vortragComputed;
     const eventsYear = evs.filter(e => e.year === year), net = netYear(potsStart, eventsYear);
+    // Erwartete Ausschüttungen (withExpected) laufen mit; positiveFact = Bemessungsgrundlage nur aus tatsächlichen Ereignissen
+    const factYear = eventsYear.filter(e => !e.expected);
+    const positiveFact = factYear.length === eventsYear.length ? net.positive : netYear(potsStart, factYear).positive;
     const hasLots = lotsIn(result, m.depots);
     return { key: m.key, label, depots: m.depots, accounts: m.accounts,
       active: eventsYear.length > 0 || hasLots || potsPositive(potsStart),
       closedWithPot: !hasLots && potsPositive(net.potsAfter),
       vortragComputed, vortragOverridden: !!o, potsStart,
-      eventsYear, income: net.byKind, positiveBase: net.positive, pots: net.potsAfter };
+      eventsYear, income: net.byKind, positiveBase: net.positive, positiveFact, pots: net.potsAfter };
   });
   const cfg = fsaConfig(rows, settings, year);
   if (cfg.pooled) warnings.push(W_POOLED);
@@ -158,7 +161,10 @@ function ledger(result, data, settings, year) {
     b.usedOverridden = typeof ov === 'number';
     // Override < FSA: genau so viel positiv; Override ≥ FSA heißt „FSA voll genutzt“ – was darüber hinaus berechnet
     // ist, bleibt Bemessungsgrundlage (der Plan kann so auch jenseits des FSA versteuerte Erträge erstatten)
-    b.positiveEff = !b.usedOverridden ? b.positiveBase : ov >= b.fsa ? Math.max(b.fsa, b.positiveBase) : round2(Math.max(0, ov));
+    const effOf = pos => !b.usedOverridden ? pos : ov >= b.fsa ? Math.max(b.fsa, pos) : round2(Math.max(0, ov));
+    // Erwartete Ereignisse wirken zusätzlich zu einem eingetippten genutzten Betrag (Reservierung)
+    b.positiveEffFact = effOf(b.positiveFact);
+    b.positiveEff = round2(b.positiveEffFact + (b.positiveBase - b.positiveFact));
   }
   // Gemeinsamer Modus: taxOf verteilt den spb in Schlüsselreihenfolge und kürzt so still – darauf hinweisen
   const typedUsed = rows.filter(b => b.usedOverridden).reduce((s, b) => s + Math.max(0, genutzt[`${year}|${b.key}`]), 0);
@@ -166,10 +172,12 @@ function ledger(result, data, settings, year) {
   const fsa = fsaOf(cfg);
   const base = taxOf(Object.fromEntries(rows.map(b => [b.key, b.positiveBase])), fsa, rate).usedByBank;
   const eff = taxOf(Object.fromEntries(rows.map(b => [b.key, b.positiveEff])), fsa, rate).usedByBank;
+  const effFact = taxOf(Object.fromEntries(rows.map(b => [b.key, b.positiveEffFact])), fsa, rate).usedByBank;
   // Gemeinsamer Modus: fsa = gemeinsamer spb je Bank, fsaLeft = Rest des gemeinsamen Topfs (auf jeder Bank dieselbe Zahl)
   const poolLeft = round2(Math.max(0, cfg.spb - Object.values(eff).reduce((s, u) => s + u, 0)));
   for (const b of rows) {
     b.usedComputed = base[b.key]; b.used = eff[b.key];
+    b.usedActual = effFact[b.key]; b.reserved = round2(b.used - b.usedActual); // reserviert für erwartete Ausschüttungen
     b.fsaLeft = cfg.pooled ? poolLeft : round2(Math.max(0, b.fsa - b.used));
   }
   return { banks: rows, pooled: cfg.pooled, fsaSum: cfg.fsaSum, spb: cfg.spb, fsa, rate, warnings };
@@ -180,8 +188,9 @@ function ledgerNextYear(result, data, settings, year) {
   const next = year + 1, cur = ledger(result, data, settings, year), rate = taxRate(settings, next);
   const vp = (result.vpForecast || []).filter(r => r.taxable > 0)
     .map(r => ({ year: next, date: vpInflowDate(next), owner: r.depot, kind: 'vp', amount: round2(r.taxable) }));
+  const exp = (result.income || []).filter(e => e.expected && e.year === next); // Januar-Gutschriften (withExpected)
   const rows = cur.banks.map(b => {
-    const evs = vp.filter(e => b.depots.includes(e.owner));
+    const evs = [...vp, ...exp].filter(e => b.depots.includes(e.owner));
     return { key: b.key, label: b.label, active: evs.length > 0 || lotsIn(result, b.depots) || potsPositive(b.pots),
       positive: netYear(b.pots, evs).positive };
   });
@@ -192,7 +201,8 @@ function ledgerNextYear(result, data, settings, year) {
     fsaLeft: cfg.pooled ? round2(Math.max(0, cfg.spb - used)) : round2(Math.max(0, cfg.byBank[b.key] - t.usedByBank[b.key])) }));
   // Mehr als der Sparerpauschbetrag ist nie frei, auch wenn die eingetragenen Aufträge zusammen darüber liegen
   const total = Math.min(cfg.fsaSum, cfg.spb);
-  return { year: next, banks, pooled: cfg.pooled, total, used, remaining: round2(Math.max(0, total - used)), taxAfter: t.tax };
+  return { year: next, banks, pooled: cfg.pooled, total, used, remaining: round2(Math.max(0, total - used)), taxAfter: t.tax,
+    expected: round2(exp.reduce((s, e) => s + e.amount, 0)) };
 }
 
 // Override-Schlüssel des 100.000-€-Freibetrags: `Jahr|sortierte Depot-UUIDs` = verbleibend zum 31.12. Jahr−1

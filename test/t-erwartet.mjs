@@ -89,4 +89,26 @@ export default ({ g, check, near }) => {
   r = run(BUY, [...Q25, ...Q26], '2026-12-01');
   const n0 = r.income.length, w = g('withExpected')(r);
   check('E15: withExpected appends, keeps the original', w.income.length === n0 + r.expectedIncome.length && r.income.length === n0 && w.income.some(i => i.expected), w.income.length);
+
+  // ---- Verrechnung: Reservierung im Freistellungsauftrag
+  const opt = g('optimizeAllowance'), we = g('withExpected'), nxt = g('ledgerNextYear');
+  const d1 = mk(BUY, [...Q25, ...Q26]), r1 = replay(d1, SET, '2026-12-01');
+  let a = opt(we(r1), d1, SET, 2026);
+  const fa = opt(r1, d1, SET, 2026);
+  check('L1: reserves the taxable expected amount', near(a.reserved, 28) && a.used === fa.used && near(a.remaining, fa.remaining - 28) && fa.reserved === 0, [a.reserved, a.used, fa.used, a.remaining, fa.remaining]);
+  a = opt(we(r1), d1, { ...SET, genutzt: { '2026|A': 300 } }, 2026);
+  check('L2: typed used amount plus reservation', near(a.used, 300) && near(a.reserved, 28) && near(a.remaining, 672), [a.used, a.reserved, a.remaining]);
+  a = opt(we(r1), d1, { ...SET, vortrag: { '2026|A': { aktien: null, allg: 1000 } } }, 2026);
+  check('L3: loss pot absorbs the expected distribution first', a.reserved === 0 && near(a.banks[0].potsStart.allg, 867), [a.reserved, a.banks[0] && a.banks[0].potsStart]);
+  const SET3F = { ...SET3, fsa: { A: 400, B: 300, C: 300 } }, d6 = mk(T6, D6), r6 = replay(d6, SET3F, '2026-12-01');
+  a = opt(we(r6), d6, SET3F, 2026);
+  const rb = k => (a.banks.find(b => b.key === k) || {}).reserved;
+  check('L4: reservation per bank', near(rb('A'), 28) && near(rb('B'), 14.7) && near(rb('C'), 2.8) && near(a.reserved, 45.5), a.banks.map(b => [b.key, b.reserved]));
+  const d5 = mk(BUY, [...J25, ...Q26]), r5 = replay(d5, SET, '2026-12-01');
+  check('L5: January credit reserves nothing this year', opt(we(r5), d5, SET, 2026).reserved === 0);
+  const n5 = nxt(we(r5), d5, SET, 2026), n5f = nxt(r5, d5, SET, 2026);
+  check('L5: but in next year\'s preview', near(n5.expected, 28) && near(n5.used - n5f.used, 28), [n5.expected, n5.used, n5f.used]);
+  const d10 = mk([tx('2024-06-03', 'BUY', 'A', 10, 1000, 'T')], [div('2025-05-15', ['A'], 20, 10, 'T')]), r10 = replay(d10, SET, '2026-05-01');
+  check('L6: single stock dividend reserved', near(opt(we(r10), d10, SET, 2026).reserved, 20));
+  check('L7: ledger without expectation reserves nothing', g('ledger')(r1, d1, SET, 2026).banks[0].reserved === 0);
 };
