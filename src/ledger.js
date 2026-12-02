@@ -242,7 +242,8 @@ function altFreibetrag(result, data, settings, year, led) {
   const r = altRefunds(led.rate, cap, leftStart, thisYear, bfh);
   // yearAlt100k/yearBfh: Posten des Jahres für den Verkaufsplan, der seine Planzeilen anhängt
   return { total, joint, leftStartComputed, leftStart, leftStartOverridden, leftStartFrom, usedThisYear, left,
-    refund100k: round2(r.refund100k), refundBfh: round2(r.refundBfh), yearAlt100k: thisYear, yearBfh: bfh };
+    refund100k: round2(r.refund100k), refundBfh: round2(r.refundBfh), base100k: round2(r.base100k), baseBfh: round2(r.baseBfh),
+    yearAlt100k: thisYear, yearBfh: bfh };
 }
 
 // Übersicht: 'full' = Karte Altbestand-Freibetrag (Fondsanteile vor 2009 im Bestand oder ab 2018 schon Gewinne daraus
@@ -259,5 +260,27 @@ function altCardMode(result, depots, a) {
 function altRefunds(rate, cap, leftStart, alt100k, bfh) {
   let rest = leftStart, frei100k = 0;
   for (const v of alt100k) { const u = Math.min(rest, v.amount); frei100k += u; rest -= u; }
-  return { refund100k: rate * Math.min(cap, frei100k), refundBfh: rate * Math.min(Math.max(0, cap - frei100k), bfh) };
+  // base100k/baseBfh: dieselben Posten als Bemessungsgrundlage (Kapitalerträge der Günstigerprüfung, ohne Doppelerstattung)
+  const base100k = Math.min(cap, frei100k), baseBfh = Math.min(Math.max(0, cap - frei100k), bfh);
+  return { refund100k: rate * base100k, refundBfh: rate * baseBfh, base100k, baseBfh };
+}
+
+// Kapitalerträge der Veranlagung (§ 32d Abs. 6 EStG): Summe der positiven Bemessungsgrundlagen je Bank nach ihren Verlusttöpfen
+// (ohne bankübergreifende Verrechnung – die bräuchte eine Verlustbescheinigung), einmal der Sparerpauschbetrag, ohne die über
+// den Altbestand-Freibetrag steuerfreien Gewinne und die BFH-Minderung (wie altFreibetrag). Verluste mindern andere
+// Einkünfte nicht: K ≥ 0.
+function kapErtraege(result, data, settings, year, led) {
+  const af = altFreibetrag(result, data, settings, year, led);
+  const positive = round2(led.banks.reduce((s, b) => s + b.positiveEff, 0));
+  return { positive, spb: led.spb, base100k: af.base100k, baseBfh: af.baseBfh,
+    K: round2(Math.max(0, positive - led.spb - af.base100k - af.baseBfh)) };
+}
+
+// Günstigerprüfung eines Jahres mit dem eingetragenen übrigen zu versteuernden Einkommen settings.zve[year]; ohne Eingabe null.
+// Vorjahr: Ergebnis ohne Erwartung; laufendes Jahr: withExpected (wie die Reservierung des Freistellungsauftrags).
+function guenstiger(result, data, settings, year, led = ledger(result, data, settings, year)) {
+  const zvE = (settings.zve || {})[year];
+  if (typeof zvE !== 'number' || !Number.isFinite(zvE)) return null;
+  const k = kapErtraege(result, data, settings, year, led), calc = guenstigerCalc(zvE, k.K, year, settings);
+  return calc && { ...calc, positive: k.positive, spb: k.spb, base100k: k.base100k, baseBfh: k.baseBfh };
 }

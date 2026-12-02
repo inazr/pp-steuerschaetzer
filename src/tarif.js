@@ -46,3 +46,18 @@ function kistTarif(est, settings, year) {
   const kt = param('kirchensteuer', year);
   return round2(est * (kt[settings.bundesland] ?? kt.default));
 }
+
+// Vergleich eines Jahres: übriges zu versteuerndes Einkommen zvE (ohne Kapitalerträge), Kapitalerträge der Veranlagung K.
+// Abgeltungsweg: Steuer auf zvE (ESt + Soli + KiSt) plus Abgeltungsteuer auf K (taxRate, Soli dort ohne Freigrenze);
+// Tarifweg: Steuer auf zvE + K. base = Steuer auf zvE allein (auf beiden Wegen gleich); flatKap/tariffKap = Steuer auf K
+// je Weg. null, wenn für das Jahr kein Tarif hinterlegt ist (vor dem ältesten Jahr).
+function guenstigerCalc(zvE, K, year, settings) {
+  const tj = tarifJahr(year);
+  if (!tj) return null;
+  const joint = settings.veranlagung === 'joint';
+  const steuer = x => { const e = einkommensteuer(x, tj.year, joint); return round2(e + soliTarif(e, tj.year, joint) + kistTarif(e, settings, tj.year)); };
+  const base = steuer(zvE), flat = round2(base + round2(taxRate(settings, year) * K)), tariff = steuer(zvE + K);
+  const saving = round2(Math.max(0, flat - tariff));
+  return { year, tarifYear: tj.year, tarifStatus: tj.status, hint: tj.hint, zvE, K, base, flat, tariff,
+    flatKap: round2(flat - base), tariffKap: round2(tariff - base), saving, lohnt: saving > 0.005 };
+}

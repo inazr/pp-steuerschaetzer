@@ -1,8 +1,8 @@
 // Einstellungen im Browser speichern. Nie Buchungen, Kurse oder Lots – nur Steuer-Einstellungen, Fondstypen je ISIN,
 // abgewählte Depots (nur UUIDs) und Bankzuordnung, Freistellungsaufträge und Überschreibungen je Bank.
 const STORE_KEY = 'pp-steuerschaetzer-v1';
-const SETTINGS_KEYS = ['veranlagung', 'kirchensteuer', 'bundesland', 'genutzt', 'fundTypes', 'gebuehrFix', 'gebuehrProz', 'depotsOff', 'bankOf', 'fsa', 'vortrag', 'zinsen', 'altFb', 'basiszins', 'settingsVersion'];
-const defaultSettings = () => ({ veranlagung: 'single', kirchensteuer: false, bundesland: 'default', genutzt: {}, fundTypes: {}, gebuehrFix: 0, gebuehrProz: 0, depotsOff: [], bankOf: {}, fsa: {}, vortrag: {}, zinsen: {}, altFb: {}, basiszins: {} });
+const SETTINGS_KEYS = ['veranlagung', 'kirchensteuer', 'bundesland', 'genutzt', 'fundTypes', 'gebuehrFix', 'gebuehrProz', 'depotsOff', 'bankOf', 'fsa', 'vortrag', 'zinsen', 'altFb', 'basiszins', 'zve', 'settingsVersion'];
+const defaultSettings = () => ({ veranlagung: 'single', kirchensteuer: false, bundesland: 'default', genutzt: {}, fundTypes: {}, gebuehrFix: 0, gebuehrProz: 0, depotsOff: [], bankOf: {}, fsa: {}, vortrag: {}, zinsen: {}, altFb: {}, basiszins: {}, zve: {} });
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 
 function loadSettings(storage) {
@@ -20,10 +20,12 @@ function loadSettings(storage) {
   // bis 0.2 eine Zahl ohne Jahr, bis 0.3 Schlüssel `Jahr|Depots`: keiner Bank zuordenbar, verwerfen
   if (!isObj(s.genutzt) || !(s.settingsVersion >= 4)) s.genutzt = {};
   s.settingsVersion = 4;
-  for (const k of ['bankOf', 'fsa', 'vortrag', 'zinsen', 'altFb', 'basiszins']) if (!isObj(s[k])) s[k] = {};
+  for (const k of ['bankOf', 'fsa', 'vortrag', 'zinsen', 'altFb', 'basiszins', 'zve']) if (!isObj(s[k])) s[k] = {};
   // Eigener Basiszins: nur Jahre ab 2018 ohne veröffentlichten Wert, Anteil in [−5 %; 10 %]
   s.basiszins = Object.fromEntries(Object.entries(s.basiszins).filter(([y, v]) => /^\d{4}$/.test(y) && +y >= 2018
     && !(y in LAW.basiszins.values) && typeof v === 'number' && Number.isFinite(v) && v >= BZ_MIN && v <= BZ_MAX));
+  // Übriges zu versteuerndes Einkommen je Jahr (Günstigerprüfung): Euro in [0; ZVE_MAX]
+  s.zve = Object.fromEntries(Object.entries(s.zve).filter(([y, v]) => /^\d{4}$/.test(y) && validZve(v)));
   // altFb bis 0.5-Entwurf ohne Jahr (nur Depots): nicht datierbar, verwerfen
   s.altFb = Object.fromEntries(Object.entries(s.altFb).filter(([k]) => /^\d{4}\|/.test(k)));
   s.depotsOff = Array.isArray(s.depotsOff) ? s.depotsOff.filter(u => typeof u === 'string') : [];
@@ -65,6 +67,15 @@ function setBasiszins(obj, year, text) {
   if (t === '') return setKey(obj, String(year), null);
   const v = round8(Number(t.replace(',', '.')) / 100);
   return Number.isFinite(v) && v >= BZ_MIN && v <= BZ_MAX ? setKey(obj, String(year), v) : { ...(obj || {}) };
+}
+
+// Übriges zu versteuerndes Einkommen eines Jahres (Günstigerprüfung): null löscht das Jahr; Werte außerhalb 0 … ZVE_MAX
+// ändern nichts (das Feld zeigt nach dem Neuzeichnen wieder den gespeicherten Wert).
+const ZVE_MAX = 10000000;
+const validZve = v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= ZVE_MAX;
+function setZve(obj, year, value) {
+  if (value === null) return setKey(obj, String(year), null);
+  return validZve(value) ? setKey(obj, String(year), round2(value)) : { ...(obj || {}) };
 }
 
 // Bank-Zuordnung (bankOf) ohne Ketten: Ziele sind immer Gründer. Wird X einer Bank T zugeordnet, folgen alle, die
