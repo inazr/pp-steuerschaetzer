@@ -35,6 +35,29 @@ const LAW = {
   vpFaktor: { values: { 2018: 0.7 }, source: '§ 18 Abs. 1 InvStG' },
   // je Person; bei Zusammenveranlagung rechnet das Tool vereinfacht mit dem doppelten Betrag
   altFreibetrag: { values: { 2018: 100000 }, source: '§ 56 Abs. 6 S. 1 Nr. 2 InvStG' },
+  // Einkommensteuertarif § 32a Abs. 1 EStG je Jahr (Günstigerprüfung, src/tarif.js): bis gfb 0; bis z2 (a2·y + b2)·y;
+  // bis z3 (a3·z + b3)·z + c3; bis z4 r4·x − c4; darüber r5·x − c5. Neues Jahr: Werte, Fundstelle, Link, Status ergänzen.
+  tarif: {
+    values: {
+      2024: { gfb: 11784, z2: 17005, a2: 954.80, b2: 1400, z3: 66760, a3: 181.19, b3: 2397, c3: 991.21, z4: 277825, r4: 0.42, c4: 10636.31, r5: 0.45, c5: 18971.06 },
+      2025: { gfb: 12096, z2: 17443, a2: 932.30, b2: 1400, z3: 68480, a3: 176.64, b3: 2397, c3: 1015.13, z4: 277825, r4: 0.42, c4: 10911.92, r5: 0.45, c5: 19246.67 },
+      2026: { gfb: 12348, z2: 17799, a2: 914.51, b2: 1400, z3: 69878, a3: 173.10, b3: 2397, c3: 1034.87, z4: 277825, r4: 0.42, c4: 11135.63, r5: 0.45, c5: 19470.38 },
+    },
+    source: {
+      2024: 'Gesetz zur steuerlichen Freistellung des Existenzminimums 2024 vom 02.12.2024, BGBl. 2024 I Nr. 386',
+      2025: 'Steuerfortentwicklungsgesetz vom 23.12.2024, BGBl. 2024 I Nr. 449',
+      2026: 'geltende Fassung (Steuerfortentwicklungsgesetz vom 23.12.2024, BGBl. 2024 I Nr. 449)',
+    },
+    url: {
+      2024: 'https://www.recht.bund.de/bgbl/1/2024/386/VO.html',
+      2025: 'https://www.recht.bund.de/bgbl/1/2024/449/VO.html',
+      2026: 'https://www.gesetze-im-internet.de/estg/__32a.html',
+    },
+    status: { 2024: 'G', 2025: 'G', 2026: 'G' },
+  },
+  // Freigrenze des Solidaritätszuschlags auf die tarifliche Einkommensteuer je Person (Splitting doppelt); darüber höchstens
+  // milderung × (Steuer − Freigrenze). Gilt nicht für die Abgeltungsteuer (§ 3 Abs. 3, § 4 S. 2 SolZG)
+  soliFreigrenze: { values: { 2024: 18130, 2025: 19950, 2026: 20350 }, milderung: 0.119, source: '§ 3 Abs. 3, § 4 S. 2 SolZG' },
 };
 // Datum der letzten Prüfung der Rechtslage; bei jeder Prüfung der Werte unten mitziehen
 const LAW_STAND = '2026-11-27';
@@ -110,6 +133,7 @@ const GII = 'https://www.gesetze-im-internet.de/';
 const LAW_URL = {
   estg20: GII + 'estg/__20.html', estg32d: GII + 'estg/__32d.html', estg43a: GII + 'estg/__43a.html', estg44a: GII + 'estg/__44a.html',
   estg51a: GII + 'estg/__51a.html', estg52: GII + 'estg/__52.html', solzg4: GII + 'solzg_1995/__4.html',
+  estg32a: GII + 'estg/__32a.html', solzg3: GII + 'solzg_1995/__3.html',
   invstg18: GII + 'invstg_2018/__18.html', invstg19: GII + 'invstg_2018/__19.html', invstg20: GII + 'invstg_2018/__20.html', invstg56: GII + 'invstg_2018/__56.html',
   bfh2223: 'https://www.bundesfinanzhof.de/de/entscheidung/entscheidungen-online/detail/STRE202610013/',
   bmf20190521: 'https://www.bzst.de/SharedDocs/BMF/DE/Downloads/bmf_schreiben_20190521_InvStG_18_anwendungsfragen.pdf?__blob=publicationFile&v=1',
