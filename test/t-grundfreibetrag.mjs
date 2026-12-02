@@ -48,4 +48,13 @@ export default ({ g, check, near }) => {
   check('R10: pre-2009 lot skipped while the Altbestand-Freibetrag has room', x.rows.length === 0, brief(x));
   ({ x } = run(g, res([lP(100)], 200), { ...SET, altFb: { '2026|A': 0 } }));
   check('R10: pre-2009 lot eligible once the Altbestand-Freibetrag is used up', x.rows.length === 1 && x.rows[0].lot.id === 9 && near(x.rows[0].shares, 80, 1e-8) && near(x.rows[0].gainTaxable, 4000), brief(x));
+  // Verkaufsplanung: Änderung der Erstattung über die Günstigerprüfung, nie im Netto
+  const plan = (r, set, target) => g('planNetSale')(r, data, set, 2026, target);
+  let p = plan(res([lot(1, 400, 100)]), SET, 10000);
+  check('P1: refund mirrors the bank tax inside the 0 % band', near(p.refundGuenstiger, p.tax, 0.02) && p.refundGuenstiger > 600, [p.refundGuenstiger, p.tax]);
+  const p0 = plan(res([lot(1, 400, 100)]), { ...SET, zve: {} }, 10000);
+  check('P2: no input → null', p0.refundGuenstiger === null, p0.refundGuenstiger);
+  check('P3: net and rows unchanged by the input', p.net === p0.net && p.rows.length === p0.rows.length, [p.net, p0.net]);
+  p = plan(res([lot(1, 100, 200)], 150, { income: [{ year: 2026, date: '2026-06-01', owner: 'A', kind: 'sonst', amount: 6000 }] }), SET, 1500);
+  check('P4: a loss lowers the refund', p.refundGuenstiger < 0 && near(p.refundGuenstiger, p.tax, 0.02), [p.refundGuenstiger, p.tax]);
 };
