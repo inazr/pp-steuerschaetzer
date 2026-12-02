@@ -60,7 +60,7 @@ const LAW = {
   soliFreigrenze: { values: { 2024: 18130, 2025: 19950, 2026: 20350 }, milderung: 0.119, source: '§ 3 Abs. 3, § 4 S. 2 SolZG' },
 };
 // Datum der letzten Prüfung der Rechtslage; bei jeder Prüfung der Werte unten mitziehen
-const LAW_STAND = '2026-11-27';
+const LAW_STAND = '2026-12-02';
 
 function param(name, year) {
   const p = LAW[name];
@@ -162,6 +162,13 @@ function lawRows(settings, year) {
   }).join('; ');
   const spb = param('sparerpauschbetrag', year)[joint ? 'joint' : 'single'];
   const kt = param('kirchensteuer', year), fb = param('altFreibetrag', year);
+  // Günstigerprüfung: Tarif je Jahr (neuestes zuerst) und Soli-Freigrenzen aus LAW.tarif / LAW.soliFreigrenze
+  const T = LAW.tarif, tarif = Object.keys(T.values).map(Number).sort((a, b) => b - a).map(y => {
+    const t = T.values[y];
+    return row('Einkommensteuertarif', `${y}: Grundfreibetrag ${eur0(t.gfb)}, Eingangssatz ${pct(t.b2 / 1e4)}, ${pct(t.r4)} ab ${eur0(t.z3 + 1)}, ${pct(t.r5)} ab ${eur0(t.z4 + 1)}`,
+      T.status[y], `§ 32a Abs. 1 EStG; ${T.source[y]}`, T.url[y]);
+  });
+  const SF = LAW.soliFreigrenze, soliFg = Object.keys(SF.values).map(Number).sort((a, b) => a - b).map(y => `${y}: ${eur0(SF.values[y])} / ${eur0(2 * SF.values[y])}`).join('; ');
   return [
     ...bz,
     row('Vorabpauschale', `Basisertrag = Wert 01.01. × Basiszins × ${pct(param('vpFaktor', year))}, höchstens Wertsteigerung + Ausschüttungen, abzüglich Ausschüttungen; im Kaufjahr je vollem Monat vor dem Kauf ein Zwölftel weniger; fließt am ersten Werktag des Folgejahres zu`, 'G', '§ 18 InvStG', LAW_URL.invstg18),
@@ -176,6 +183,10 @@ function lawRows(settings, year) {
     row('Solidaritätszuschlag', `${pct(param('soli', year))} der Abgeltungsteuer`, 'G', LAW.soli.source, LAW_URL.solzg4),
     row('Kirchensteuer', `${pct(kt.bayern)} (Bayern, Baden-Württemberg), sonst ${pct(kt.default)}; mindert die Abgeltungsteuer (§ 32d Abs. 1 S. 3 EStG)`, 'G', '§ 51a EStG; Kirchensteuergesetze der Länder', LAW_URL.estg51a),
     row('Steuersatz (deine Einstellung)', `${year}: ${pct(taxRate(settings, year))}${settings.kirchensteuer ? ' mit Kirchensteuer' : ' ohne Kirchensteuer'}`, 'G', '§ 32d Abs. 1 EStG, § 4 SolZG, § 51a EStG', LAW_URL.estg32d),
+    row('Günstigerprüfung', 'Auf Antrag persönlicher Tarif statt Abgeltungsteuer, wenn die Einkommensteuer einschließlich Solidaritätszuschlag und Kirchensteuer dadurch sinkt; nur für alle Kapitalerträge des Jahres zusammen, bei Zusammenveranlagung für beide', 'G', '§ 32d Abs. 6 EStG', LAW_URL.estg32d),
+    ...tarif,
+    row('Zusammenveranlagung', 'Splitting: das Zweifache der Steuer auf die Hälfte des gemeinsamen zu versteuernden Einkommens; Grundfreibetrag doppelt', 'G', '§ 32a Abs. 5 EStG', LAW_URL.estg32a),
+    row('Solidaritätszuschlag: Freigrenze', `Auf die tarifliche Einkommensteuer erst über der Freigrenze, im Übergang höchstens ${pct(SF.milderung)} des übersteigenden Betrags; nicht auf die Abgeltungsteuer. ${soliFg} (zusammen)`, 'G', '§ 3 Abs. 3, § 4 SolZG', LAW_URL.solzg3),
     row('Verlusttöpfe', 'Je Bank: Aktienverluste nur gegen Aktiengewinne, übrige Verluste gegen alle positiven Erträge; Rest wird vorgetragen oder auf Antrag bescheinigt', 'G', '§ 43a Abs. 3 EStG', LAW_URL.estg43a),
     row('Freistellungsauftrag', 'Je Bank; zusammen höchstens der Sparerpauschbetrag', 'G', '§ 44a EStG', LAW_URL.estg44a),
     row('Altanteile (vor 2018 gekauft)', 'Fiktiver Verkauf zum 31.12.2017 und Neukauf zum 01.01.2018 zum letzten Kurs 2017; der Altgewinn wird erst beim tatsächlichen Verkauf versteuert', 'G', '§ 56 Abs. 2, 3 InvStG', LAW_URL.invstg56),
@@ -194,6 +205,10 @@ function lawRows(settings, year) {
     row('Freibetrag Altanteile: Bemessung', `${eur0(fb)} werden auf den Gewinn nach Teilfreistellung angerechnet`, 'G', 'BMF-Schreiben vom 21.05.2019, Rz. 56.101; § 56 Abs. 6 InvStG', LAW_URL.invstg56),
     row('Freibetrag Altanteile: Paare', `Bei Zusammenveranlagung gemeinsam ${eur0(2 * fb)} statt ${eur0(fb)} je Person für die eigenen Anteile`, 'A', 'Annahme des Tools; § 56 Abs. 6 InvStG', LAW_URL.invstg56),
     row('Erwartete Erstattungen', 'Vereinfacht: nur für das laufende Jahr bzw. die Planung, höchstens bis zur im Jahr besteuerten Bemessungsgrundlage; die Veranlagung wird nicht im Detail nachgebildet', 'A', 'Annahme des Tools'),
+    row('Günstigerprüfung: Kapitalerträge', 'Summe je Bank nach ihren Verlusttöpfen ohne bankübergreifende Verrechnung, abzüglich Sparerpauschbetrag, der über den Altbestand-Freibetrag steuerfreien Gewinne und der BFH-Minderung; Verluste mindern andere Einkünfte nicht; laufendes Jahr mit erwarteten Ausschüttungen', 'A', 'Annahme des Tools; § 32d Abs. 6 EStG', LAW_URL.estg32d),
+    row('Günstigerprüfung: Eingabe', 'Übriges zu versteuerndes Einkommen ohne Kapitalerträge, je Jahr selbst eingetragen (bei Zusammenveranlagung gemeinsam); ohne Kranken- und Pflegeversicherung, Progressionsvorbehalt und Anrechnung ausländischer Quellensteuer', 'A', 'Annahme des Tools'),
+    row('Grundfreibetrag nutzen', 'Gewinne werden nur bis zum Grundfreibetrag realisiert (Tarif 0 €); die Bank zieht zunächst Steuer ab, Erstattung mit dem Steuerbescheid', 'A', 'Annahme des Tools; § 32a Abs. 1 EStG', LAW_URL.estg32a),
+    row('Tarif eines fehlenden Jahres', 'Ist der Tarif eines Jahres nicht hinterlegt, rechnet das Tool mit dem jüngsten Tarif davor und weist darauf hin', 'A', 'Annahme des Tools'),
     row('BFH-Urteile: Anwendung', 'Anwendung durch BMF und Banken offen; das Tool rechnet die Bank-Sicht und zeigt die Differenz als erwartete Erstattung über die Veranlagung', 'A', 'Annahme des Tools; BFH VIII R 22/23', LAW_URL.bfh2223),
     row('Spiegelfall', 'Altverlust bis 2017 mit Neugewinn ab 2018: keine Nachforderung modelliert', 'A', 'Annahme des Tools'),
     row('Gold-ETCs', 'Gold-ETCs mit Lieferanspruch (steuerfrei nach einem Jahr) nicht abgebildet; Gewinn voll steuerpflichtig', 'A', 'Annahme des Tools'),

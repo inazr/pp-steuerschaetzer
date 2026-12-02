@@ -31,6 +31,16 @@ export default ({ g, check, near, root }) => {
   check('law rows: § 56 and BFH present', rows.some(r => r.norm.includes('§ 56')) && rows.some(r => r.norm.includes('VIII R 22/23')));
   check('law: stand iso date', /^\d{4}-\d{2}-\d{2}$/.test(g('LAW_STAND')));
   check('law rows: expected distributions row', rows.some(r => r.bereich === 'Erwartete Ausschüttungen' && r.status === 'A' && r.norm === 'Annahme des Tools; § 18 Abs. 1 InvStG'));
+  // Günstigerprüfung (§ 32d Abs. 6 EStG): Tarif je Jahr, Splitting, Soli-Freigrenze, Annahmen
+  check('law rows: Günstigerprüfung', rows.some(r => r.bereich === 'Günstigerprüfung' && r.status === 'G' && r.norm === '§ 32d Abs. 6 EStG'));
+  const tr = rows.filter(r => r.bereich === 'Einkommensteuertarif'), ty = Object.keys(LAW.tarif.values).map(Number).sort((a, b) => b - a);
+  check('law rows: tariff per year', tr.length === ty.length && ty.every((y, i) => tr[i].wert.startsWith(`${y}: Grundfreibetrag `) && tr[i].status === LAW.tarif.status[y] && /^https:\/\//.test(tr[i].url))
+    && tr.some(r => r.wert.startsWith('2026: Grundfreibetrag 12.348 €')), tr);
+  const soliRow = rows.find(r => r.bereich === 'Solidaritätszuschlag: Freigrenze');
+  check('law rows: splitting and Soli Freigrenze', rows.some(r => r.bereich === 'Zusammenveranlagung' && r.norm === '§ 32a Abs. 5 EStG') && !!soliRow
+    && ['18.130 €', '19.950 €', '20.350 € / 40.700 €'].every(t => soliRow.wert.includes(t)), soliRow);
+  check('law rows: Günstigerprüfung assumptions', ['Günstigerprüfung: Kapitalerträge', 'Günstigerprüfung: Eingabe', 'Grundfreibetrag nutzen', 'Tarif eines fehlenden Jahres']
+    .every(b => rows.some(r => r.bereich === b && r.status === 'A')));
   // README „Gesetzliche Werte“ ist ein Abzug von lawRows (2026, einzeln, ohne Kirchensteuer): darf nicht still auseinanderlaufen
   const md = readFileSync(join(root, 'README.md'), 'utf8');
   const sect = md.slice(md.indexOf('## Gesetzliche Werte'), md.indexOf('## Grenzen'));
