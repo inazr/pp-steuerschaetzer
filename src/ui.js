@@ -6,7 +6,7 @@ const TODAY = (() => { const d = new Date(); return `${d.getFullYear()}-${String
 const YEAR = +TODAY.slice(0, 4);
 const TAB_KEY = STORE_KEY + '-tab', DISC_KEY = STORE_KEY + '-disclaimer';
 
-const ui = { data: null, settings: loadSettings(localStorage), depots: null, result: null, led: null, alloc: null, altAlloc: null, plan: null, target: '', planTarget: 0, dez: null, tab: 0, banksOffOpen: false, hints: '', hintsHidden: '' };
+const ui = { data: null, settings: loadSettings(localStorage), depots: null, result: null, led: null, alloc: null, altAlloc: null, grund: null, guen: { prev: null, cur: null }, plan: null, target: '', planTarget: 0, dez: null, tab: 0, banksOffOpen: false, hints: '', hintsHidden: '' };
 try { ui.tab = Math.min(4, Math.max(0, +localStorage.getItem(TAB_KEY) || 0)); } catch { /* egal */ }
 
 const S = () => ({ ...ui.settings, depots: ui.depots });
@@ -95,14 +95,17 @@ function recalc() {
   const rx = withExpected(ui.result);
   ui.alloc = optimizeAllowance(rx, ui.data, S(), YEAR);
   ui.altAlloc = optimizeAltFreibetrag(rx, ui.data, S(), YEAR, ui.alloc);
-  ui.dez = decemberEffect(rx, ui.data, S(), YEAR, [...ui.alloc.rows, ...ui.altAlloc.rows], TODAY);
+  ui.grund = optimizeGrundfreibetrag(rx, ui.data, S(), YEAR, ui.alloc, ui.altAlloc);
+  ui.dez = decemberEffect(rx, ui.data, S(), YEAR, [...ui.alloc.rows, ...ui.altAlloc.rows, ...(ui.grund ? ui.grund.rows : [])], TODAY);
+  // Günstigerprüfung: Vorjahr mit dem Gebuchten, laufendes Jahr mit den erwarteten Ausschüttungen (wie die Reservierung)
+  ui.guen = { prev: guenstiger(ui.result, ui.data, S(), YEAR - 1), cur: guenstiger(rx, ui.data, S(), YEAR) };
   if (ui.plan) ui.plan = planNetSale(ui.result, ui.data, S(), YEAR, ui.planTarget);
   keepFocus(() => { renderKpis(); renderAll(); });
 }
 
 // ---------- Fokus über das Neuzeichnen retten ----------
 // Felder werden über ihr data-*-Attribut wiedergefunden (ids der Bankfelder hängen an der Position der Bank), sonst per id.
-const FOCUS_ATTRS = ['data-fsa', 'data-genutzt', 'data-vortrag-aktien', 'data-vortrag-allg', 'data-bank-of', 'data-zins', 'data-ft', 'data-depot', 'data-confirm', 'data-altfb', 'data-bz'];
+const FOCUS_ATTRS = ['data-fsa', 'data-genutzt', 'data-vortrag-aktien', 'data-vortrag-allg', 'data-bank-of', 'data-zins', 'data-ft', 'data-depot', 'data-confirm', 'data-altfb', 'data-bz', 'data-zve'];
 const focusKey = el => {
   if (!el || el === document.body || !el.isConnected) return null;
   const a = FOCUS_ATTRS.find(n => el.hasAttribute(n));
@@ -198,6 +201,7 @@ function renderOverview() {
       </div>
     </div>
     ${renderBanks()}
+    ${guenstigerCard()}
     ${renderAltFb()}
     <div class="card">
       <div class="card-h"><h2>Wertpapiere</h2><span class="sub">Fondstyp bestimmt Teilfreistellung und Vorabpauschale. Wird je ISIN gespeichert.</span></div>
@@ -265,6 +269,33 @@ function renderBanks() {
     ${on.map((b, i) => bankBox(b, i)).join('') || '<p class="note">Keine Bank mit Erträgen, Bestand oder Verlusttopf.</p>'}
     ${off.length ? `<details id="banks-off"${ui.banksOffOpen ? ' open' : ''}><summary>Inaktive Banken (${off.length}) – ohne Erträge ${YEAR}, Bestand und Verlusttopf</summary><div class="banks-off">${off.map((b, i) => bankBox(b, on.length + i)).join('')}</div></details>` : ''}
     <p class="note">Leere Felder = berechneter Wert (grau). Verlusttöpfe werden ab 2018 aus der Datei fortgeschrieben; ein eingetragener Vortrag zum 1.1. ersetzt den berechneten Stand. Der Freistellungsauftrag wirkt erst auf das, was nach der Verlustverrechnung positiv bleibt. Zinsen zählen brutto; Soll- und Negativzinsen sind nicht abziehbar.</p>
+  </div>`;
+}
+
+// ---------- Günstigerprüfung (§ 32d Abs. 6 EStG) ----------
+// Eingabe je Jahr (Vorjahr, laufendes Jahr); Spalten nur für Jahre mit Ergebnis. Leeres Feld = aus (opt-in).
+function guenstigerCard() {
+  const zve = ui.settings.zve || {}, years = [YEAR - 1, YEAR], res = { [YEAR - 1]: ui.guen.prev, [YEAR]: ui.guen.cur };
+  const field = y => `<div class="f"><label for="zve-${y}">Übriges zu versteuerndes Einkommen ${y}</label>
+    <div class="in"><input id="zve-${y}" type="number" min="0" max="${ZVE_MAX}" step="1" inputmode="numeric" data-zve="${y}" value="${typeof zve[y] === 'number' ? zve[y] : ''}"><span class="u">€</span></div></div>`;
+  const cols = years.filter(y => res[y]);
+  const line = (label, f) => `<tr><td class="txt">${label}</td>${cols.map(y => f(res[y])).join('')}</tr>`;
+  const table = cols.length ? `<div class="tablebox"><table>
+      <thead><tr><th></th>${cols.map(y => `<th>${y === YEAR ? `${y} (Prognose)` : y}</th>`).join('')}</tr></thead>
+      <tbody>${line('Kapitalerträge nach Sparerpauschbetrag', x => eurTd(x.K))}${line('Abgeltungsteuer darauf', x => eurTd(x.flatKap))}${line('nach Tarif', x => eurTd(x.tariffKap))}
+        ${line('Ersparnis', x => `<td>${fmtEur(x.saving)} ${x.lohnt ? '<span class="pill good">✓ Zeile 4 ankreuzen</span>' : '<span class="pill muted">lohnt nicht</span>'}</td>`)}</tbody>
+    </table></div>` : '';
+  const notes = [
+    ...(res[YEAR - 1] ? [`${YEAR - 1}: Maßgeblich sind die Jahressteuerbescheinigungen deiner Banken; das Tool rechnet mit den Buchungen der Datei.`] : []),
+    ...(res[YEAR] ? [`${YEAR}: Prognose mit den bis Jahresende erwarteten Ausschüttungen; weitere Verkäufe ändern das Ergebnis. Raum unter dem Grundfreibetrag nutzen: Reiter „Freibetrag nutzen“.`] : []),
+    ...[...new Set(cols.map(y => res[y].hint).filter(Boolean))].map(h => h + '.'),
+  ];
+  return `<div class="card" id="guenstiger">
+    <div class="card-h"><h2>Günstigerprüfung (Anlage KAP, Zeile 4)</h2></div>
+    <div class="fields">${years.map(field).join('')}</div>
+    ${table}
+    <p class="note">Auf Antrag (Anlage KAP, Zeile 4) besteuert das Finanzamt deine Kapitalerträge mit deinem persönlichen Tarif statt mit der Abgeltungsteuer, wenn das günstiger ist – oft bei wenig anderen Einkünften, z. B. im Ruhestand. Trag dazu dein übriges zu versteuerndes Einkommen ohne Kapitalerträge ein (bei Zusammenveranlagung gemeinsam), z. B. aus dem letzten Steuerbescheid.</p>
+    ${notes.map(n => `<p class="note">${esc(n)}</p>`).join('')}
   </div>`;
 }
 
@@ -434,6 +465,7 @@ function renderAllowance() {
     ${expectedCard(ui.result.expectedDivs)}
     ${a.banks.map(b => allowanceBank(b, a.pooled)).join('') || '<div class="card"><p class="note">Keine Bank mit Bestand.</p></div>'}
     ${altAllowance(ui.altAlloc)}
+    ${ui.grund ? grundAllowance(ui.grund) : ''}
     ${decemberCard(ui.dez)}`;
 }
 
@@ -467,6 +499,18 @@ function altAllowance(x) {
   </div>`;
 }
 
+// Abschnitt „Grundfreibetrag nutzen (Günstigerprüfung)“: nur mit Eingabe des übrigen zu versteuernden Einkommens
+function grundAllowance(x) {
+  const cols = [['Erlös', r => r.gross], ['Gewinn stpfl.', r => r.gainTaxable], ['Bankabzug', r => r.bankTax], ['Erstattung erwartet', r => r.refund]];
+  const banks = x.banks.filter(b => x.rows.some(r => r.bank === b.key));
+  return `<div class="card">
+    <div class="card-h"><h2>Grundfreibetrag nutzen (Günstigerprüfung)</h2></div>
+    <div class="facts">${fact('Raum bis zum Grundfreibetrag', fmtEur(x.room))}${fact('Vorschlag: Gewinn', fmtEur(x.harvested))}${fact('Bankabzug', fmtEur(x.bankTax))}${fact('Erstattung erwartet', fmtEur(x.refund))}</div>
+    <p class="note">Raum = Grundfreibetrag ${fmtEur(x.gfb)} − übriges Einkommen ${fmtEur(x.zvE)} − Kapitalerträge ${fmtEur(x.K)} (nach Sparerpauschbetrag, mit den Vorschlägen oben und den erwarteten Ausschüttungen). Gewinne in diesem Raum kosten nach Tarif nichts. ${esc(x.hint)}${x.tarifHint ? ` ${esc(x.tarifHint)}.` : ''}</p>
+    ${banks.map(b => `<h3>${bankCap} ${esc(b.label)}</h3>${lotTable(x.rows.filter(r => r.bank === b.key), cols)}`).join('')}
+  </div>`;
+}
+
 // ---------- Reiter 4: Verkaufsplanung ----------
 // Topf-Wirkung des Plans: positiv = verrechnet, negativ = Verlust kommt in den Topf
 const potTd = x => `<td>${x < -0.005 ? '+' + fmtEur(-x) + ' hinein' : fmtEur(x)}</td>`;
@@ -481,6 +525,10 @@ function renderPlan() {
   const p = ui.plan;
   // Erwartete Erstattung über die Steuererklärung (Altbestand): Kennzahl aus den Summen, Spalte je Zeile nur als Richtwert; nie im Netto
   const refund = p ? round2(p.refund100k + p.refundBfh) : 0, refundRows = !!p && p.rows.some(r => r.refund > 0.005);
+  // Günstigerprüfung: Änderung der Erstattung durch den Plan (nur mit Eingabe), getrennt vom Netto
+  const gr = p && typeof p.refundGuenstiger === 'number' ? p.refundGuenstiger : 0;
+  const altNote = refund > 0.005 || refundRows ? ` Gewinne aus Fondsanteilen von vor 2009 (Altbestand-Freibetrag)${p.refundBfh > 0.005 ? ' und Verluste aus Altanteilen 2009–2017 (BFH)' : ''} rechnet die Bank voll ab; die erwartete Erstattung kommt erst mit dem Steuerbescheid und ist im Netto nicht enthalten. Die Spalte „Erstattung später“ ist ein Richtwert je Zeile, maßgeblich ist die Kennzahl.` : '';
+  const gNote = Math.abs(gr) > 0.005 ? ' Die Günstigerprüfung (Anlage KAP, Zeile 4) ändert die Erstattung mit dem Steuerbescheid um diesen Betrag; im Netto ist er nicht enthalten.' : '';
   const cols = [['Erlös', r => r.gross], ['Gebühr', r => r.fee], ['Gewinn', r => r.gain], ['Steuerbasis Δ', r => r.taxable], ['Freibetrag Δ', r => r.allowance], ['Steuer (− = Erstattung)', r => r.tax], ['Netto', r => r.net],
     ...(refundRows ? [['Erstattung später', r => r.refund]] : [])];
   const groups = p ? p.banks.filter(b => p.rows.some(r => r.bank === b.key)) : [];
@@ -499,7 +547,8 @@ function renderPlan() {
         ${fact('Brutto-Erlös', fmtEur(p.gross))}${fact('Gebühren', fmtEur(p.fees))}${taxFact(p.tax)}${fact('Netto', fmtEur(p.net))}
         ${p.allowanceUsed < -0.005 ? fact('Freibetrag frei geworden', fmtEur(-p.allowanceUsed)) : fact('Freibetrag genutzt', fmtEur(p.allowanceUsed))}
         ${refund > 0.005 ? fact('Erwartete Erstattung (Steuererklärung)', fmtEur(refund)) : ''}
-      </div>${refund > 0.005 || refundRows ? `<p class="note">Netto ist die Auszahlung der Bank. Gewinne aus Fondsanteilen von vor 2009 (Altbestand-Freibetrag)${p.refundBfh > 0.005 ? ' und Verluste aus Altanteilen 2009–2017 (BFH)' : ''} rechnet die Bank voll ab; die erwartete Erstattung kommt erst mit dem Steuerbescheid und ist im Netto nicht enthalten. Die Spalte „Erstattung später“ ist ein Richtwert je Zeile, maßgeblich ist die Kennzahl.</p>` : ''}${p.reached ? '' : `<div class="msg warn">Das Ziel ist mit dem Bestand nicht erreichbar. Gezeigt wird der Verkauf aller Lots mit Kurs.</div>`}` : ''}
+        ${gr > 0.005 ? fact('Erstattung erwartet (Günstigerprüfung)', fmtEur(gr)) : gr < -0.005 ? fact('Günstigerprüfung: Erstattung sinkt um', fmtEur(-gr)) : ''}
+      </div>${altNote || gNote ? `<p class="note">Netto ist die Auszahlung der Bank.${altNote}${gNote}</p>` : ''}${p.reached ? '' : `<div class="msg warn">Das Ziel ist mit dem Bestand nicht erreichbar. Gezeigt wird der Verkauf aller Lots mit Kurs.</div>`}` : ''}
     </div>
     ${p && p.rows.length ? `<div class="card"><h2>Von Brutto zu Netto</h2><div class="chart" id="c-plan"></div></div>
     <div class="card"><h2>Je Bank</h2>${planBanks(p)}</div>
@@ -597,12 +646,14 @@ $('#pw-cancel').addEventListener('click', () => {
 });
 $('#tabs').addEventListener('click', e => { const b = e.target.closest('.tab'); if (b) showTab(+b.dataset.tab); });
 
-// Bank-Einstellungen (Zuordnung, Zinsen, FSA, genutzt, Vortrag) und Altbestand-Freibetrag übernehmen; false = kein solches Feld
+// Bank-Einstellungen (Zuordnung, Zinsen, FSA, genutzt, Vortrag), Altbestand-Freibetrag und übriges Einkommen der
+// Günstigerprüfung übernehmen (nur Verrechnung neu, kein FIFO-Neulauf); false = kein solches Feld
 function bankSetting(el) {
   if (el.dataset.bankOf) ui.settings.bankOf = assignBank(ui.settings.bankOf, el.dataset.bankOf, el.value || null);
   else if (el.dataset.zins) ui.settings.zinsen = setKey(ui.settings.zinsen, el.dataset.zins, el.checked);
   else if (el.dataset.fsa) ui.settings.fsa = setKey(ui.settings.fsa, el.dataset.fsa, amountOf(el));
   else if (el.hasAttribute('data-altfb')) ui.settings.altFb = setKey(ui.settings.altFb, `${YEAR}|${el.dataset.altfb}`, amountOf(el)); // ältere Bescheid-Stände bleiben und werden fortgeschrieben
+  else if (el.dataset.zve) ui.settings.zve = setZve(ui.settings.zve, +el.dataset.zve, amountOf(el));
   else if (el.dataset.genutzt) ui.settings.genutzt = setYearBank(ui.settings.genutzt, YEAR, el.dataset.genutzt, amountOf(el));
   else if (el.dataset.vortragAktien || el.dataset.vortragAllg) {
     // Vortrag je Feld: gespeichert wird nur das Eingetippte, ein leeres Feld bleibt berechnet (keine Zahl aus der Datei).
