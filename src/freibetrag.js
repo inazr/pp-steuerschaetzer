@@ -157,6 +157,92 @@ function optimizeAltFreibetrag(result, data, settings, year, alloc) {
     hint: rows.length ? ALT_HINT : 'Keine Fonds-Lots von vor 2009 mit Gewinn an der FIFO-Spitze.', banks };
 }
 
+// Abschnitt „Grundfreibetrag nutzen (Günstigerprüfung)“: nach dem FSA-Vorschlag `alloc` und „Altbestand-Freibetrag nutzen“
+// `altAlloc` (deren Stücke sind verbraucht, ihre Gewinne stehen schon im Jahr der Bank) weitere Gewinne realisieren, bis das
+// übrige zu versteuernde Einkommen (settings.zve[year]) und die Kapitalerträge der Veranlagung K den Grundfreibetrag erreichen.
+// Nach Tarif kosten sie dann nichts; die Bank zieht trotzdem ab, zurück über die Günstigerprüfung (refund = bankTax).
+// Gefüllt wird über K selbst (Binärsuche je Schritt auf dem 1e-8-Raster): Verlusttöpfe, Sparerpauschbetrag und
+// Altbestand-Freibetrag machen K stückweise linear in der Stückzahl. Ohne Eingabe oder ohne Tarif: null.
+const GRUND_HINT = 'Die Bank behält Steuer ein; sie kommt mit dem Steuerbescheid zurück, wenn du die Günstigerprüfung beantragst (Anlage KAP, Zeile 4). Bis dahin fehlt das Geld. Ordergebühren und Spread beachten.';
+function optimizeGrundfreibetrag(result, data, settings, year, alloc, altAlloc) {
+  const zvE = (settings.zve || {})[year], tj = tarifJahr(year);
+  if (typeof zvE !== 'number' || !Number.isFinite(zvE) || !tj) return null;
+  const led = ledger(result, data, settings, year), rate = led.rate, fsa = led.fsa;
+  const af = altFreibetrag(result, data, settings, year, led);
+  const bankOf = new Map(led.banks.flatMap(b => b.depots.map(d => [d, b])));
+  const banks = led.banks.map(b => ({ key: b.key, label: b.label }));
+  const secOf = lot => secByUuid(data, lot.security);
+
+  // Stücke und Gewinne der Vorschläge davor
+  const planned = new Map(led.banks.map(b => [b.key, []])), usedShares = new Map(), planAlt = [];
+  const take = (lot, shares, ev) => {
+    usedShares.set(lot, (usedShares.get(lot) || 0) + shares);
+    const b = bankOf.get(lot.depot);
+    if (b) planned.get(b.key).push(ev);
+  };
+  for (const r of (alloc && alloc.rows) || []) take(r.lot, r.shares, { kind: potKind(settings, secOf(r.lot)), amount: r.gainTaxable });
+  for (const r of (altAlloc && altAlloc.rows) || []) { take(r.lot, r.shares, { kind: 'sonst', amount: r.used }); planAlt.push({ amount: r.used }); }
+
+  // positiveEff je Bank mit den geplanten Ereignissen (ein „genutzt“-Override bleibt Sockel, wie im Planer), K wie kapErtraege
+  const basePos = new Map(led.banks.map(b => [b.key, netYear(b.potsStart, b.eventsYear, EXACT).positive]));
+  const posOf = extra => Object.fromEntries(led.banks.map(b => {
+    const evs = b.eventsYear.concat(planned.get(b.key), extra && extra.bank === b.key ? [extra.ev] : []);
+    return [b.key, b.positiveEff + netYear(b.potsStart, evs, EXACT).positive - basePos.get(b.key)];
+  }));
+  const Kof = pos => {
+    const a = altRefunds(rate, taxOf(pos, fsa, rate, EXACT).taxable, af.leftStart, af.yearAlt100k.concat(planAlt), af.yearBfh);
+    return Math.max(0, Object.values(pos).reduce((s, v) => s + v, 0) - led.spb - a.base100k - a.baseBfh);
+  };
+  let pos = posOf(), cur = taxOf(pos, fsa, rate, EXACT);
+  const K0 = Kof(pos), gfb = LAW.tarif.values[tj.year].gfb * (settings.veranlagung === 'joint' ? 2 : 1);
+  const room = round2(Math.max(0, gfb - zvE - K0)), target = K0 + room;
+  // Fonds-Lots vor 2009 gehören zum Altbestand-Abschnitt, solange dort Freibetrag frei ist (wie optimizeAllowance)
+  const altFree = af.left - planAlt.reduce((s, x) => s + x.amount, 0) >= 0.01;
+
+  // FIFO-Spitzen nach Abzug der Stücke der Vorschläge
+  const lots = (result.lots || []).filter(l => bankOf.has(l.depot));
+  const heads = fifoQueues(lots).map(q => {
+    let i = 0, rest = q[0].shares - (usedShares.get(q[0]) || 0);
+    while (rest <= EPS && ++i < q.length) rest = q[i].shares - (usedShares.get(q[i]) || 0);
+    return { lots: q, i, left: round8(rest), price: (result.latest.get(q[0].security) || [])[1] };
+  }).filter(h => h.price > 0 && h.i < h.lots.length);
+
+  const rows = [];
+  let Kcur = K0;
+  while (room >= 0.01 && Kcur < target - 1e-9) {
+    let best = null, bestGain = 0;
+    for (const h of heads) {
+      if (h.i >= h.lots.length) continue;
+      const lot = h.lots[h.i];
+      if (altFree && lot.alt && lot.alt.pre2009) continue; // blockiert die Queue (FIFO)
+      const gain = taxableGainPerShare(lot, h.price, settings, data);
+      if (gain !== null && gain > bestGain) { best = h; bestGain = gain; }
+    }
+    if (!best) break;
+    const lot = best.lots[best.i], b = bankOf.get(lot.depot), kind = potKind(settings, secOf(lot));
+    const ev = n => ({ year, date: '', owner: lot.depot, kind, amount: n * bestGain });
+    const ok = n => Kof(posOf({ bank: b.key, ev: ev(n) })) <= target + 1e-9;
+    const whole = ok(best.left);
+    let n = best.left;
+    if (!whole) { // größte Stückzahl, bei der K das Ziel nicht übersteigt
+      let lo = 0, hi = Math.round(best.left * 1e8);
+      while (hi - lo > 1) { const m = Math.floor((lo + hi) / 2); if (ok(m / 1e8)) lo = m; else hi = m; }
+      n = lo / 1e8;
+    }
+    if (n <= 0) break;
+    planned.get(b.key).push(ev(n));
+    pos = posOf();
+    const next = taxOf(pos, fsa, rate, EXACT), bankTax = round2(next.tax - cur.tax);
+    rows.push({ bank: b.key, lot, shares: n, price: best.price, gross: round2(n * best.price), gainTaxable: round2(n * bestGain), bankTax, refund: bankTax });
+    cur = next; Kcur = Kof(pos);
+    if (!whole || !advanceHead(best, n)) break; // Lot nicht verbraucht: Raum ist gefüllt
+  }
+  const sum = k => round2(rows.reduce((s, r) => s + r[k], 0));
+  const hint = room < 0.01 ? 'Kein Raum unter dem Grundfreibetrag: übriges Einkommen und Kapitalerträge erreichen ihn schon.'
+    : rows.length ? GRUND_HINT : 'Keine Lots mit steuerpflichtigem Gewinn an der FIFO-Spitze.';
+  return { zvE, K: round2(K0), gfb, room, rows, harvested: sum('gainTaxable'), bankTax: sum('bankTax'), refund: sum('refund'), hint, tarifHint: tj.hint, banks };
+}
+
 // Dezember-Effekt (§ 18 Abs. 2 InvStG): Verkauf + Rückkauf im Monat m → die zurückgekauften Anteile tragen nur (13 − m)/12 der
 // Vorabpauschale des laufenden Jahres. Sie fließt am ersten Werktag des Folgejahres zu, also bleibt dort mehr Freistellungsauftrag frei.
 // rows: [{ lot, shares }] (Zeilen der Vorschläge). Rechnet mit der Prognose je Lot aus replay, keine eigene Formel.
