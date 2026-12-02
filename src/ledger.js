@@ -273,7 +273,14 @@ function kapErtraege(result, data, settings, year, led) {
   const af = altFreibetrag(result, data, settings, year, led);
   const positive = round2(led.banks.reduce((s, b) => s + b.positiveEff, 0));
   return { positive, spb: led.spb, base100k: af.base100k, baseBfh: af.baseBfh,
-    K: round2(Math.max(0, positive - led.spb - af.base100k - af.baseBfh)) };
+    K: round2(kapAusPos(Object.fromEntries(led.banks.map(b => [b.key, b.positiveEff])), led, af)) };
+}
+// Dieselbe Rechnung aus positiven Bemessungsgrundlagen je Bank (pos: { bankKey: Betrag }, ungerundet), damit Übersicht,
+// „Grundfreibetrag nutzen“ und Verkaufsplan K gleich bilden. Vorschläge und Pläne übergeben ihre eigenen pos (ein
+// eingetippter genutzter Betrag bleibt dort Sockel) sowie ihre alt100k-Posten (planAlt: [{ amount }]) und BFH-Summe.
+function kapAusPos(pos, led, af, planAlt = [], planBfh = 0) {
+  const a = altRefunds(led.rate, taxOf(pos, led.fsa, led.rate, EXACT).taxable, af.leftStart, af.yearAlt100k.concat(planAlt), af.yearBfh + planBfh);
+  return Math.max(0, Object.values(pos).reduce((s, v) => s + v, 0) - led.spb - a.base100k - a.baseBfh);
 }
 
 // Günstigerprüfung eines Jahres mit dem eingetragenen übrigen zu versteuernden Einkommen settings.zve[year]; ohne Eingabe null.

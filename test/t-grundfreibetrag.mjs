@@ -57,4 +57,9 @@ export default ({ g, check, near }) => {
   check('P3: net and rows unchanged by the input', p.net === p0.net && p.rows.length === p0.rows.length, [p.net, p0.net]);
   p = plan(res([lot(1, 100, 200)], 150, { income: [{ year: 2026, date: '2026-06-01', owner: 'A', kind: 'sonst', amount: 6000 }] }), SET, 1500);
   check('P4: a loss lowers the refund', p.refundGuenstiger < 0 && near(p.refundGuenstiger, p.tax, 0.02), [p.refundGuenstiger, p.tax]);
+  // Review I1: ein eingetippter genutzter Betrag bleibt Sockel; die Plan-Gewinne zählen voll für K (wie im Planer selbst)
+  for (const used of [500, 1000]) {
+    p = plan(res([lot(1, 400, 100)]), { ...SET, genutzt: { '2026|A': used } }, 10000);
+    check(`P5: typed genutzt ${used} keeps the refund equal to the bank tax in the 0 % band`, p.tax > 600 && near(p.refundGuenstiger, p.tax, 0.02), [p.refundGuenstiger, p.tax]);
+  }
 };

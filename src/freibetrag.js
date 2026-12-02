@@ -183,16 +183,13 @@ function optimizeGrundfreibetrag(result, data, settings, year, alloc, altAlloc) 
   for (const r of (alloc && alloc.rows) || []) take(r.lot, r.shares, { kind: potKind(settings, secOf(r.lot)), amount: r.gainTaxable });
   for (const r of (altAlloc && altAlloc.rows) || []) { take(r.lot, r.shares, { kind: 'sonst', amount: r.used }); planAlt.push({ amount: r.used }); }
 
-  // positiveEff je Bank mit den geplanten Ereignissen (ein „genutzt“-Override bleibt Sockel, wie im Planer), K wie kapErtraege
+  // positiveEff je Bank mit den geplanten Ereignissen (ein „genutzt“-Override bleibt Sockel, wie im Planer), K über kapAusPos
   const basePos = new Map(led.banks.map(b => [b.key, netYear(b.potsStart, b.eventsYear, EXACT).positive]));
   const posOf = extra => Object.fromEntries(led.banks.map(b => {
     const evs = b.eventsYear.concat(planned.get(b.key), extra && extra.bank === b.key ? [extra.ev] : []);
     return [b.key, b.positiveEff + netYear(b.potsStart, evs, EXACT).positive - basePos.get(b.key)];
   }));
-  const Kof = pos => {
-    const a = altRefunds(rate, taxOf(pos, fsa, rate, EXACT).taxable, af.leftStart, af.yearAlt100k.concat(planAlt), af.yearBfh);
-    return Math.max(0, Object.values(pos).reduce((s, v) => s + v, 0) - led.spb - a.base100k - a.baseBfh);
-  };
+  const Kof = pos => kapAusPos(pos, led, af, planAlt);
   let pos = posOf(), cur = taxOf(pos, fsa, rate, EXACT);
   const K0 = Kof(pos), gfb = LAW.tarif.values[tj.year].gfb * (settings.veranlagung === 'joint' ? 2 : 1);
   const room = round2(Math.max(0, gfb - zvE - K0)), target = K0 + room;

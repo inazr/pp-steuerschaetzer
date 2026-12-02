@@ -17,15 +17,17 @@ function planNetSale(result, data, settings, year, target) {
   return p;
 }
 
-// Änderung der Erstattung über die Günstigerprüfung durch den Plan: Ersparnis mit den Plan-Ereignissen (Erträge und
-// Veranlagungs-Posten) minus ohne. Kann negativ sein (Verluste senken die Kapitalerträge). null ohne Eingabe für das Jahr.
-// Rechnet auf dem Ergebnis, das der Planer bekommt (ohne erwartete Ausschüttungen, wie seit 0.8).
+// Änderung der Erstattung über die Günstigerprüfung durch den Plan: Ersparnis mit dem Plan minus ohne. K kommt aus den
+// positiven Bemessungsgrundlagen je Bank, wie der Plan sie selbst rechnet (planPos; ein eingetippter genutzter Betrag
+// bleibt Sockel), plus seine alt100k-/BFH-Posten (kapAusPos). Kann negativ sein (Verluste senken die Kapitalerträge).
+// null ohne Eingabe für das Jahr. Rechnet auf dem Ergebnis, das der Planer bekommt (ohne erwartete Ausschüttungen, wie seit 0.8).
 function refundGuenstigerOf(result, data, settings, year, plan) {
-  const g0 = guenstiger(result, data, settings, year);
-  if (!g0) return null;
-  const withPlan = { ...result, income: [...(result.income || []), ...plan.planIncome],
-    veranlagung: [...(result.veranlagung || []), ...plan.planVeranlagung] };
-  return round2(guenstiger(withPlan, data, settings, year).saving - g0.saving);
+  const zvE = (settings.zve || {})[year];
+  if (typeof zvE !== 'number' || !Number.isFinite(zvE) || !tarifJahr(year)) return null;
+  const led = ledger(result, data, settings, year), af = altFreibetrag(result, data, settings, year, led);
+  const K0 = round2(kapAusPos(Object.fromEntries(led.banks.map(b => [b.key, b.positiveEff])), led, af));
+  const K1 = round2(kapAusPos(plan.planPos, led, af, plan.planAlt, plan.planBfh));
+  return round2(guenstigerCalc(zvE, K1, year, settings).saving - guenstigerCalc(zvE, K0, year, settings).saving);
 }
 
 const EXACT = x => x; // ungerundet rechnen (Suche auf 1e-8 Stück)
@@ -68,7 +70,7 @@ function runNetSale(result, data, settings, year, target, feeAware) {
   // zum Jahr ohne Plan, je Zeile die Differenz zur Vorzeile (Zeile ≥ 0).
   const af = altFreibetrag(result, data, settings, year, led);
   let altLeft = af.left, planBfh = 0;
-  const planAlt = [], planVer = []; // planVer: Veranlagungs-Posten der Planzeilen (31.12., nach den Posten des Jahres)
+  const planAlt = [];
   const refundsAt = (cap, alt100k, bfh) => altRefunds(rate, cap, af.leftStart, af.yearAlt100k.concat(alt100k), af.yearBfh + bfh);
   const refund0 = refundsAt(init.taxable, [], 0);
   let refundCur = refund0;
@@ -140,8 +142,6 @@ function runNetSale(result, data, settings, year, target, feeAware) {
     const { lot, bank, exempt, price, n, fee, st, tax, net, alt100k, bfh, gain } = bs;
     if (alt100k > 0) { planAlt.push({ amount: alt100k }); altLeft = Math.max(0, altLeft - alt100k); }
     planBfh += bfh;
-    if (alt100k > 0) planVer.push({ kind: 'alt100k', year, date: `${year}-12-31`, depot: lot.depot, amount: alt100k });
-    if (bfh > 0) planVer.push({ kind: 'bfh', year, date: `${year}-12-31`, depot: lot.depot, amount: bfh });
     const refundNext = refundsAt(st.t.taxable, planAlt, planBfh);
     const refund = round2(Math.max(0, refundNext.refund100k + refundNext.refundBfh - refundCur.refund100k - refundCur.refundBfh));
     refundCur = refundNext;
@@ -171,5 +171,5 @@ function runNetSale(result, data, settings, year, target, feeAware) {
     allowanceUsed: round2(banks.reduce((s, b) => s + b.fsaUsed, 0)), reached: needed <= 0.005, rows, banks,
     refund100k: round2(Math.max(0, refundCur.refund100k - refund0.refund100k)),
     refundBfh: round2(Math.max(0, refundCur.refundBfh - refund0.refundBfh)),
-    planIncome: [...planned.values()].flat(), planVeranlagung: planVer };
+    planPos: pos, planAlt, planBfh }; // für refundGuenstigerOf
 }
